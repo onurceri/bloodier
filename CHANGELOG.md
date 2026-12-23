@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A failed test shows the compared values first, such as `90 != 80`.
+- The README and the description present the Test Explorer.
+
 ## 0.2.0
 
 - Test Explorer: run Blood tests from the Testing view or next to the code, one by one or all together.

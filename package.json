@@ -1,7 +1,7 @@
 {
   "name": "bloodier",
   "displayName": "Bloodier: Blood Formatter & Language Support",
-  "description": "Code formatter, syntax highlighting, compiler errors and run/test commands for the Blood language. Community project, not official.",
+  "description": "Code formatter, Test Explorer, syntax highlighting and compiler errors for the Blood language. Community project, not official.",
   "version": "0.2.0",
   "publisher": "bloodier",
   "license": "MIT",

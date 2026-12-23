@@ -18,6 +18,12 @@ export function location(text: string): TestResult['at'] {
   return m ? { path: m[1], line: Number(m[2]) } : undefined
 }
 
+/** Puts what was compared first: editors show only the first line next to the code. */
+function readable(detail: string): string {
+  const m = /^blood failure: assert failed in .* \(([^()]+:\d+)\)\n([\s\S]*\S)/.exec(detail)
+  return m ? `${m[2]}\n\nassert failed at ${m[1]}` : detail
+}
+
 function variables(frames: any[]): string {
   const locals = (frames?.[0]?.locals ?? []).map((l: any) => `  ${l.name} = ${l.value}`)
   return locals.length ? `\n\nValues:\n${locals.join('\n')}` : ''
@@ -36,7 +42,7 @@ export function readReport(text: string): Report | undefined {
     const detail = (o.detail || `The test stopped: ${o.stop}`).trim()
     return {
       name: c.name, outcome: 'failed', output, at: location(detail),
-      message: detail + variables(o.frames),
+      message: readable(detail) + variables(o.frames),
       replay: o.reduced || o.original || undefined, engine: o.engine,
     }
   })

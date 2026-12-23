@@ -30,6 +30,7 @@ test('a report gives each test its result', () => {
   expect(r.results.map(x => [x.name, x.outcome])).toEqual([['a.ok', 'passed'], ['a.bad', 'failed'], ['a.random', 'failed'], ['a.types', 'errored'], ['a.gone', 'errored']])
   expect(r.results[0].output).toBe('hi')
   expect(r.results[1]).toMatchObject({ at: { path: 'src/x.blood', line: 11 }, replay: undefined })
+  expect(r.results[1].message).toBe('4 != 5\n\nassert failed at src/x.blood:11')
   expect(r.results[2]).toMatchObject({ replay: 't_500', engine: 'vm' })
   expect(r.results[2].message).toContain('n = 535')
   expect(r.results[3].at).toEqual({ path: 'x.blood', line: 4 })

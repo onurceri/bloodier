@@ -1,10 +1,14 @@
 # Bloodier
 
-**A code formatter and VS Code support for the [Blood](https://blood-lang.org) language.**
+**A code formatter, Test Explorer and VS Code support for the [Blood](https://blood-lang.org) language.**
 
 ![The same Blood code before and after formatting](images/before-after.png)
 
 Bloodier lays out your code the same way every time and wraps long lines. The formatter is built in, so it works even without the Blood compiler installed.
+
+It also runs your tests from the editor and shows each failure on the line that failed:
+
+![The Test Explorer with passing tests and one failure shown next to its assert](images/test-explorer.png)
 
 > Bloodier is a community project, not made or endorsed by the Blood team. Blood is pre-alpha and changes often. This version was tested with Blood 0.0.19.
 
