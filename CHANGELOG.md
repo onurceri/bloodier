@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- The README explains how to install from the Marketplace.
+
 ## 0.1.2
 
 - Long function signatures put each parameter on its own line before splitting `needs` and `fails`.

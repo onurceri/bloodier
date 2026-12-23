@@ -19,15 +19,13 @@ Bloodier lays out your code the same way every time and wraps long lines. The fo
 
 ## Install
 
-Build the extension from source with [Bun](https://bun.sh) and Node.js 20 or later:
+Search for **Bloodier** in the Extensions view, or run:
 
 ```sh
-git clone https://github.com/onurceri/bloodier
-cd bloodier
-bun install
-bun run package
-code --install-extension bloodier-*.vsix
+code --install-extension bloodier.bloodier
 ```
+
+It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=bloodier.bloodier).
 
 ## Use
 
@@ -66,7 +64,7 @@ The compiler only starts in [trusted workspaces](https://code.visualstudio.com/d
 
 ## Command line
 
-The same formatter runs in a terminal or in CI:
+The same formatter runs in a terminal or in CI. Build it from source first (see [Development](#development)):
 
 ```sh
 node dist/cli.mjs FILE...           # print the formatted code
@@ -87,7 +85,11 @@ Found code that formats badly? [Open an issue](https://github.com/onurceri/blood
 
 ## Development
 
+You need [Bun](https://bun.sh) and Node.js 20 or later.
+
 ```sh
+git clone https://github.com/onurceri/bloodier
+cd bloodier
 bun install
 bun run test      # build, type-check and unit tests
 bun run package   # build the .vsix
