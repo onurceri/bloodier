@@ -2,7 +2,7 @@
   "name": "bloodier",
   "displayName": "Bloodier: Blood Formatter & Language Support",
   "description": "Code formatter, syntax highlighting, compiler errors and run/test commands for the Blood language. Community project, not official.",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "publisher": "bloodier",
   "license": "MIT",
   "private": true,
@@ -133,6 +133,12 @@
         "command": "bloodier.restartServer",
         "title": "Restart Language Server",
         "category": "Blood"
+      },
+      {
+        "command": "bloodier.replayTest",
+        "title": "Replay Failure in Terminal",
+        "category": "Blood",
+        "icon": "$(debug-rerun)"
       }
     ],
     "menus": {
@@ -141,6 +147,19 @@
           "command": "bloodier.run",
           "when": "resourceLangId == blood && isWorkspaceTrusted"
         }
+      ],
+      "testing/item/context": [
+        {
+          "command": "bloodier.replayTest",
+          "group": "inline",
+          "when": "controllerId == bloodier && testId in bloodier.replayable"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "bloodier.replayTest",
+          "when": "false"
+        }
       ]
     }
   },
@@ -148,7 +167,8 @@
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "bun run build && bun run typecheck && bun test ./test",
-    "package": "bun run build && vsce package --no-dependencies"
+    "package": "bun run build && vsce package --no-dependencies",
+    "test:vscode": "bun run package && node test/vscode/run.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

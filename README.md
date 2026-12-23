@@ -15,6 +15,7 @@ Bloodier lays out your code the same way every time and wraps long lines. The fo
 | **Formatting** for whole files | |
 | **Syntax highlighting**, snippets, bracket matching | |
 | **Errors as you type**, hover, go to definition, outline | ✓ |
+| **Test Explorer**: run tests from the editor, see failures on their line | ✓ |
 | **Run, Test, Check, Build and Lint** from the Command Palette | ✓ |
 
 ## Install
@@ -31,8 +32,17 @@ It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/ite
 
 - **Format a file:** run **Format Document** (`Shift+Option+F` on macOS, `Shift+Alt+F` on Windows).
 - **Run something:** open the Command Palette and type `Blood:`. The play button in the editor title runs the project.
+- **Run a test:** click the play icon next to it, or open the **Testing** view to run a file or the whole project.
 
-**Format on save** is off by default, because the first save can change many lines. To turn it on, add this to your settings:
+### Tests
+
+A failed test shows its message on the line that failed. A test that does not compile shows the compiler's error there instead.
+
+Tests that take random input remember the input that made them fail. In the Testing view, choose **Replay Failure in Terminal** on such a test to run that exact case again and see its values.
+
+### Format on save
+
+It is off by default, because the first save can change many lines. To turn it on, add this to your settings:
 
 ```json
 "[blood]": {
@@ -78,7 +88,8 @@ It exits with 2 if a file could not be formatted safely.
 
 - It formats whole files, not a selection.
 - A few files with unusual syntax are left unchanged.
-- There is no completion, find references or Test Explorer yet.
+- There is no completion or find references yet.
+- Test results arrive when the whole run ends, not one by one. There is no debugging or coverage.
 - Tested on macOS only. Blood 0.0.19 has no Windows or Intel Mac build, so the compiler features don't work there.
 
 Found code that formats badly? [Open an issue](https://github.com/onurceri/bloodier/issues) with the code before and after.
@@ -93,6 +104,7 @@ cd bloodier
 bun install
 bun run test      # build, type-check and unit tests
 bun run package   # build the .vsix
+bun run test:vscode   # package, then check it inside VS Code (macOS, needs blood)
 ```
 
 The formatter is in `src/formatter.mjs`. It reads code with Blood's own Tree-sitter grammar and lays it out with Prettier's printing engine.

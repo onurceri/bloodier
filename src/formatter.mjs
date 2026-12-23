@@ -9,6 +9,8 @@ const hb = d => { // contains a forced break (multi-line string literals do not 
   const r = Array.isArray(d) ? d.some(hb) : !!d.break || hb(d.contents) || (d.parts ? hb(d.parts) : false) || (d.expandedStates ? d.expandedStates.some((x, i) => i < d.expandedStates.length - 1 && hb(x)) : false)
   HB.set(d, r); return r
 }
+/** Layouts to try in order. The first has no forced break, so what is around it can stay on one line. */
+const preferFlat = layouts => { const d = conditionalGroup(layouts); HB.set(d, false); return d }
 const NOFIT = 'x'.repeat(5000)
 const LIT = { type: 'line', hard: true, literal: true }
 let parser
@@ -133,7 +135,8 @@ function attach(n, leaves) {
   for (const k of n.kids) attach(k, leaves)
 }
 const CLOSE = { '(': ')', '[': ']', '{': '}' }
-const COMPOUND = new Set(['if_expr','for_expr','try_expr'])
+const COMPOUND = new Set(['if_expr','for_expr','while_expr','try_expr'])
+const COMPARE = new Set(['==', '!=', '<', '>', '<=', '>='])
 const CONT = new Set(['is','as','catch','else','in','from','needs','fails','where','requires','ensures','if','for'])
 const inQuote = n => { for (; n; n = n.parent) if (n.type === 'quote_expr') return true; return false }
 // May `;` before leaf `n` be replaced by a line break?
@@ -143,6 +146,28 @@ export function semiSafe(n) {
   return (/^[A-Za-z_"@0-9']/.test(n.s)) && !(CONT.has(n.s) && !['if','for'].includes(n.s))
 }
 const SEMI_PARENTS = new Set(['statement','let_statement','defer_statement','namespace_item','const_item'])
+/**
+ * The tests of a file, also when it has syntax errors. `id` is the compiler's name for a test. A file can
+ * declare several namespaces; each one covers what follows it.
+ */
+export function findTests(src) {
+  const tree = parser.parse(src)
+  try {
+    let namespace = ''
+    const tests = []
+    for (const n of tree.rootNode.namedChildren) {
+      if (n.type === 'namespace_item') namespace = n.namedChildren.filter(k => k.type === 'identifier').map(k => k.text).join('.')
+      if (n.type !== 'test_item') continue
+      const name = n.childForFieldName('name')
+      if (!name || !namespace) continue
+      let text
+      try { text = JSON.parse(name.text) } catch { text = name.text.slice(1, -1) }
+      tests.push({ id: `${namespace}.${text}`, name: text, line: n.startPosition.row, endLine: n.endPosition.row })
+    }
+    return tests
+  } finally { tree.delete() }
+}
+
 /**
  * Formats Blood source. Returns null when the source does not parse or when no result passes the
  * checks: same tokens, same tree, same comments, and line breaks only where the compiler ignores them.
@@ -204,25 +229,47 @@ function render(src, width, keepSemi) {
   const live = xs => xs.filter(k => !(k.leaf && k.dead) && first(k) && !(k.kids && allDead(k)))
   const allDead = k => k.leaf ? !!k.dead : k.kids.every(allDead)
   const doc = n => n.leaf ? leafDoc(n) : seq(flat(n), n)
+  /** `left == right` that does not fit breaks before the operator, unless the right side can open up itself. */
+  function comparison(kids, head, docs) {
+    if (kids.length !== 3 || !COMPARE.has(kids[1].s) || kids.some((k, i) => isC(k) || i && isNl(k)) || hb(head)) return
+    const opens = n => n.leaf ? '([{'.includes(n.s) : n.kids.some(opens)
+    if (opens(kids[2])) return
+    return preferFlat([head, [docs[0], indent([hardline, docs[1], ' ', docs[2]])], head])
+  }
   const SPREAD = new Set() // `parameters` nodes being laid out one per line
   const isClause = n => n.type === 'brace_list' && /^(needs|fails)_clause$/.test(n.parent?.type)
-  /** A signature that does not fit breaks its parameters first, then its needs/fails lists. */
-  function signatureDoc(kids, head, at) {
+  const widthOf = d => pdoc.printer.printDocToString(d, { printWidth: Infinity, tabWidth: 4, useTabs: false, endOfLine: 'lf' }).formatted.length
+  /**
+   * A signature is, in this order of preference:
+   * on one line; one parameter per line, with the rest after `)`; `needs` and `fails` on lines of their own.
+   */
+  function signatureDoc(kids, head, at, docs) {
     const p = kids.findIndex(k => k.type === 'parameters')
     if (p < 0) return
     const body = kids.findIndex((k, i) => i > p && k.type === 'block')
     const end = body < 0 ? kids.length : body
     // `at` has no entry for what is inside brackets: breaks there are not the signature's.
-    if (kids.some((k, i) => i >= p && i < end && at[i] != null && (isC(k) || i > p && isNl(k)))) return
+    const own = (from, to) => kids.map((k, i) => i).filter(i => i >= from && i < to && at[i] != null)
+    const clause = k => k.type === 'needs_clause' || k.type === 'fails_clause'
+    if (own(p, end).some(i => isC(kids[i]) || i > p && isNl(kids[i]) && !clause(kids[i]))) return
+    if (body >= 0 && isC(prevLive(first(kids[body])))) return
     let start = p
     while (start > 0 && (at[start] == null || !isNl(kids[start]))) start--
-    const from = at[start], to = body < 0 ? head.length : at[body] - 1
-    const flatSig = head.slice(from, to)
-    if (hb(flatSig)) return
+    const from = at[start], to = body < 0 ? head.length : at[body]
+    const before = head.slice(from, at[p]), rest = own(p + 1, end)
+    if (hb([before, docs[p], rest.map(i => docs[i])])) return
+    const tail = apart => rest.map(i => apart && clause(kids[i]) ? indent([hardline, docs[i]]) : [space(prevLive(first(kids[i])), first(kids[i])), docs[i]])
+    const open = apart => body < 0 ? '' : apart ? hardline : ' '
     SPREAD.add(kids[p])
-    const spread = [...flatSig]; spread[at[p] - from] = doc(kids[p])
+    const spread = doc(kids[p])
     SPREAD.delete(kids[p])
-    head.splice(from, to - from, conditionalGroup([flatSig, spread]))
+    const layouts = [[before, docs[p], tail(false), open(false)]]
+    let depth = 0
+    for (let n = kids[p].parent.parent; n; n = n.parent) if (n.type !== 'source_file' && n.kids.some(k => k.s === '{')) depth++
+    const fits = depth * 4 + widthOf([')', tail(false), body < 0 ? '' : ' {']) <= width
+    if (!rest.some(i => clause(kids[i])) || fits && kids[p].kids.length > 2) layouts.push([before, spread, tail(false), open(false)])
+    else layouts.push([before, docs[p], tail(true), open(true)], [before, spread, tail(true), open(true)])
+    head.splice(from, to - from, preferFlat(layouts))
   }
   const hasC = xs => xs.some(k => isC(k))
   function seq(kids, n) {
@@ -231,7 +278,7 @@ function render(src, width, keepSemi) {
     const head = []
     const logical = n.type === 'binary_expr' && kids.some(k => k.leaf && (k.s === '&&' || k.s === '||')) && !kids.some((k, i) => i && isNl(k))
     let out = head, cont = null
-    const at = [] // where each child's doc sits in `head`
+    const at = [], docs = [] // each child's doc, and where it sits in `head`
     for (let i = 0; i < kids.length; i++) {
       const k = kids[i]
       let d, j = i
@@ -251,14 +298,15 @@ function render(src, width, keepSemi) {
         else if (nl && !plain && !chain) out.push(indent([g, d]))
         else out.push(g, d)
       } else out.push(d)
-      at[i] = head.length - 1
+      at[i] = head.length - 1; docs[i] = d
       i = j
     }
     if (n.type === 'binary_expr' && logical) return group(head)
-    if (n.type === 'fn_item') signatureDoc(kids, head, at)
+    if (n.type === 'binary_expr') return comparison(kids, head, docs) ?? head
+    if (n.type === 'fn_item') signatureDoc(kids, head, at, docs)
     if (COMPOUND.has(n.type) && !(n.type === 'if_expr' && n.parent?.type === 'if_expr')) return hug(group(head, { shouldBreak: hb(head) }), group(head, { shouldBreak: true }))
     const t = head.at(-1)
-    if (n.type !== 'binary_expr' && t && typeof t === 'object' && HUG.has(t)) HUG.set(head, [...head.slice(0, -1), HUG.get(t)])
+    if (t && typeof t === 'object' && HUG.has(t)) HUG.set(head, [...head.slice(0, -1), HUG.get(t)])
     return head
   }
   const items = xs => { // split by commas; null when some separator is missing
@@ -268,7 +316,7 @@ function render(src, width, keepSemi) {
     return r
   }
   const ITEM1 = new Set(['call_expr','generic_call_expr','parameters','list_expr','tuple_expr','tuple_type','fn_type','construct_expr','match_expr','brace_list','attribute','closure_type','struct_item','enum_item','catch_expr','try_expr','variant'])
-  const TRAIL = new Set(['call_expr','generic_call_expr','parameters','list_expr','construct_expr'])
+  const TRAIL = new Set(['call_expr','generic_call_expr','parameters','list_expr','construct_expr','brace_list','provide_expr','attribute'])
   const hasBrace = n => n.leaf ? n.s === '{' : n.kids.some(hasBrace)
   function inner(xs, split) { // region contents following the source's own line structure
     const out = []
@@ -299,7 +347,7 @@ function render(src, width, keepSemi) {
         if (multi) { sm.dead = true; first(body[i]).nl ||= 1 } else sm.inline = true
       }
       if (multi) { const d = [o.s, hd, indent([hardline, inner(body, pt !== 'block' && pt !== 'needs_clause')]), hardline, c.s]; return hug(d, d) }
-      if (pt === 'provide_expr' || pt === 'construct_expr' && isPattern(o.parent)) return [o.s, ' ', inner(body), ' ', c.s]
+      if (pt === 'provide_expr' && items(body).length < 2 || pt === 'construct_expr' && isPattern(o.parent)) return [o.s, ' ', inner(body), ' ', c.s]
       // one line in the source: keep if it fits, else one item per line
       const out = []
       let ok = true
@@ -382,7 +430,7 @@ export function breaks(A, B) {
     for (const l of P.leaves) { nl ||= l.nl > 0; const g = l.i > 0 && glued(P.leaves[l.i - 1], l)
       if (isC(l)) { nl = true; continue }
       if (l.s === ';') { semi = true; continue } if (l.s === ',') { comma = true; continue }
-      r.push({ s: l.s, g, nl, semi, comma, p: l.parent.type }); nl = semi = comma = false }
+      r.push({ s: l.s, g, nl, semi, comma, p: l.parent.type, pp: l.parent.parent?.type }); nl = semi = comma = false }
     return r }
   const a = strip(A), b = strip(B), bad = []
   if (a.length !== b.length) return ['token count']
@@ -390,7 +438,8 @@ export function breaks(A, B) {
     const p = a[i - 1].s, x = a[i], y = b[i]
     if (x.g !== y.g) bad.push(`tag spacing before ${x.s}`)
     if (x.nl !== y.nl) {
-      const ok = '([{'.includes(p) || ')]}'.includes(x.s) || (x.comma && y.comma) || p === '=>' || (/^(&&|[|][|])$/.test(x.s) && x.p === 'binary_expr' && y.nl) || (x.semi && y.nl)
+      const ok = '([{'.includes(p) || ')]}'.includes(x.s) || (x.comma && y.comma) || p === '=>' || ((COMPARE.has(x.s) || /^(&&|[|][|])$/.test(x.s)) && x.p === 'binary_expr' && y.nl) || (x.semi && y.nl)
+        || (x.p === 'needs_clause' && x.s === 'needs') || (x.p === 'fails_clause' && x.s === 'fails') || (x.s === '{' && x.p === 'block' && x.pp === 'fn_item')
       if (!ok) bad.push(`${p} ⏎ ${x.s} (${x.p}) ${x.nl}->${y.nl}`)
     }
     if (x.semi && !y.semi && !(semiSafe({ s: x.s }) && (y.nl || x.s === '}'))) bad.push(`; dropped before ${x.s}`)

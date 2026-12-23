@@ -1,0 +1,47 @@
+/** Reads what `blood --json test` prints. */
+export type Outcome = 'passed' | 'failed' | 'errored'
+export type TestResult = {
+  name: string
+  outcome: Outcome
+  message: string
+  /** Where the failure is, as the compiler printed it: a path relative to the project and a 1-based line. */
+  at?: { path: string; line: number }
+  /** Token for `blood test --replay`, for tests that take random input. */
+  replay?: string
+  engine?: string
+  output: string
+}
+export type Report = { results: TestResult[]; /** Problems that belong to no single test. */ problems: string[] }
+
+export function location(text: string): TestResult['at'] {
+  const m = /(?:--> |\()([^\s()]+\.blood):(\d+)/.exec(text)
+  return m ? { path: m[1], line: Number(m[2]) } : undefined
+}
+
+function variables(frames: any[]): string {
+  const locals = (frames?.[0]?.locals ?? []).map((l: any) => `  ${l.name} = ${l.value}`)
+  return locals.length ? `\n\nValues:\n${locals.join('\n')}` : ''
+}
+
+/** Returns undefined when the text is not a test report. */
+export function readReport(text: string): Report | undefined {
+  let json: any
+  try { json = JSON.parse(text) } catch { return undefined }
+  if (!Array.isArray(json?.choices)) return undefined
+  const results: TestResult[] = json.choices.map((c: any): TestResult => {
+    const o = c.observation
+    if (!o) return { name: c.name, outcome: 'errored', message: c.refusal || 'The test did not run.', at: location(c.refusal ?? ''), output: '' }
+    const output = [o.stdout, o.stderr].filter(Boolean).join('\n')
+    if (o.stop === 'Complete') return { name: c.name, outcome: 'passed', message: '', output }
+    const detail = (o.detail || `The test stopped: ${o.stop}`).trim()
+    return {
+      name: c.name, outcome: 'failed', output, at: location(detail),
+      message: detail + variables(o.frames),
+      replay: o.reduced || o.original || undefined, engine: o.engine,
+    }
+  })
+  const named = new Set(results.map(r => r.name))
+  const problems = (json.refusals ?? []).filter((r: any) => !named.has(r.name))
+  for (const r of problems) if (r.why === 'unknown test target') results.push({ name: r.name, outcome: 'errored', message: 'The compiler does not know this test. Save the file and try again.', output: '' })
+  return { results, problems: problems.filter((r: any) => r.why !== 'unknown test target').map((r: any) => String(r.why)) }
+}

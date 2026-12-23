@@ -19,6 +19,27 @@ describe('layout', () => {
     expect(format('fn load(path: std.path.Path, limit: u64, order: SortOrder) -> Vec<User> needs { std.sys.Fs } fails {\n    std.sys.IoError\n} {\n    1\n}')).toBe(want)
     expect(format(want)).toBe(want)
   })
+  test('needs and fails get their own lines when they do not fit after the parameters', () => {
+    const want = 'fn open(user: u64) -> Session\n    needs { sql.Db, std.sys.Clock, std.sys.Random }\n    fails { bloody.Unavailable, sql.Error }\n{\n    1\n}\n'
+    expect(format('fn open(user: u64) -> Session needs { sql.Db, std.sys.Clock, std.sys.Random } fails { bloody.Unavailable, sql.Error } {\n1\n}')).toBe(want)
+    expect(format(want)).toBe(want)
+    expect(format('fn f() -> u64\n    needs { A }\n    fails { B }\n{\n    1\n}')).toBe('fn f() -> u64 needs { A } fails { B } {\n    1\n}\n')
+  })
+  test('a long provide list gets one layer per line and keeps each layer whole', () => {
+    expect(format('test "t" {\n    provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.sys.Clock.Test, std.sys.Random.Live, Out } {\n        a()\n    }\n}'))
+      .toBe('test "t" {\n    provide {\n        sql.sqlite.MemoryWith(.{ migrations: migrations() }),\n        std.sys.Clock.Test,\n        std.sys.Random.Live,\n        Out,\n    } {\n        a()\n    }\n}\n')
+  })
+  test('a while condition that breaks also breaks the body', () => {
+    expect(format(body('while first_condition_is_quite_long(a) && second_condition_is_quite_long(b) && third_condition(c) { i += 1 }')))
+      .toBe(body('    while first_condition_is_quite_long(a)\n        && second_condition_is_quite_long(b)\n        && third_condition(c) {\n        i += 1\n    }'))
+  })
+  test('a long comparison breaks before the operator, not inside a small call', () => {
+    const long = '"' + 'x'.repeat(80) + '"'
+    const want = body(`    assert text(made)\n        == ${long}`)
+    expect(format(body(`assert text(made) == ${long}`))).toBe(want)
+    expect(format(want)).toBe(want)
+    expect(format(body('assert numbers(made) == [1000000, 2000000, 3000000, 4000000, 5000000, 6000000, 7000000, 8000000, 90000]'))).toContain('numbers(made) == [\n')
+  })
   test('a clause that was split goes back on one line when it fits', () => {
     expect(format('fn f() fails {\n    A,\n    B,\n} { 1 }')).toBe('fn f() fails { A, B } { 1 }\n')
   })

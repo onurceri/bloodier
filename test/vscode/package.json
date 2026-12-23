@@ -1,0 +1,1 @@
+{ "name": "bloodier-checks", "publisher": "bloodier", "version": "0.0.1", "private": true, "main": "./index.cjs", "engines": { "vscode": "^1.91.0" }, "enabledApiProposals": ["testObserver"] }

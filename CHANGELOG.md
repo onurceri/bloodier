@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Test Explorer: run Blood tests from the Testing view or next to the code, one by one or all together.
+- A failed test shows its message on the line that failed. Tests with random input can be replayed in the terminal.
+- Long signatures put `needs` and `fails` on lines of their own when they do not fit after the parameters.
+- A long `provide` list gets one layer per line, and a `while` condition that breaks also breaks the body.
+- A long comparison breaks before the operator.
+
 ## 0.1.3
 
 - The README explains how to install from the Marketplace.
