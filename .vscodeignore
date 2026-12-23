@@ -1,0 +1,13 @@
+**
+!dist/**
+!syntaxes/**
+!snippets/**
+!icons/**
+!assets/BLOOD-LICENSE.txt
+!language-configuration.json
+!package.json
+!README.md
+!LICENSE
+!THIRD-PARTY.md
+!CHANGELOG.md
+icons/bloodier.svg

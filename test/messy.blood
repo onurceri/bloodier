@@ -1,0 +1,18 @@
+namespace demo;
+
+
+pub fn   add( a:u64,b : u64 )->u64{ a+b }
+@derive(Eq,Show)
+pub struct P{ x:u64,y:u64 }
+fn long(first_argument: std.bytes.Bytes, second_argument: Vec<std.bytes.Bytes>, third_argument: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+      let v = compute(first_argument.clone(), second_argument.map { x => x.len() }, third_argument + 1, "some text");
+  let xs = [1,2,   3];   // trailing
+    if v>3&&xs.len()==3{ return v }else{ foo(v);bar(v) }
+  // note
+    let r = xs
+      .filter { x => x > 1 }
+      .map { x =>
+          x*2
+      }
+    match r { .Some(q)=>q, .None => -1 }
+}

@@ -1,0 +1,179 @@
+{
+  "name": "bloodier",
+  "displayName": "Bloodier: Blood Formatter & Language Support",
+  "description": "Code formatter, syntax highlighting, compiler errors and run/test commands for the Blood language. Community project, not official.",
+  "version": "0.1.2",
+  "publisher": "bloodier",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Snippets"
+  ],
+  "keywords": [
+    "blood",
+    "blood-lang",
+    "formatter",
+    "syntax",
+    "bloodier"
+  ],
+  "main": "./dist/extension.js",
+  "bin": {
+    "bloodier": "./dist/cli.mjs"
+  },
+  "activationEvents": [
+    "onLanguage:blood"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Formatting and highlighting work. The Blood compiler and language server only start in trusted workspaces.",
+      "restrictedConfigurations": [
+        "bloodier.compilerPath"
+      ]
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "blood",
+        "aliases": [
+          "Blood"
+        ],
+        "extensions": [
+          ".blood"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/blood-file.svg",
+          "dark": "./icons/blood-file.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "blood",
+        "scopeName": "source.blood",
+        "path": "./syntaxes/blood.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "blood",
+        "path": "./snippets/blood.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[blood]": {
+        "editor.defaultFormatter": "bloodier.bloodier",
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true
+      }
+    },
+    "configuration": {
+      "title": "Bloodier",
+      "properties": {
+        "bloodier.printWidth": {
+          "type": "integer",
+          "default": 100,
+          "minimum": 40,
+          "maximum": 300,
+          "description": "Line width the formatter tries to stay within."
+        },
+        "bloodier.compilerPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "Path to the `blood` compiler. When empty, Bloodier looks on your PATH, then in `~/.blood/bin`."
+        },
+        "bloodier.languageServer": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "default": "auto",
+          "markdownDescription": "Start `blood lsp` for errors, hover and go to definition. `auto` turns it off when the official Blood extension provides its own."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "bloodier.run",
+        "title": "Run",
+        "category": "Blood",
+        "icon": "$(play)"
+      },
+      {
+        "command": "bloodier.test",
+        "title": "Test",
+        "category": "Blood"
+      },
+      {
+        "command": "bloodier.check",
+        "title": "Check",
+        "category": "Blood"
+      },
+      {
+        "command": "bloodier.build",
+        "title": "Build",
+        "category": "Blood"
+      },
+      {
+        "command": "bloodier.lint",
+        "title": "Lint",
+        "category": "Blood"
+      },
+      {
+        "command": "bloodier.restartServer",
+        "title": "Restart Language Server",
+        "category": "Blood"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "bloodier.run",
+          "when": "resourceLangId == blood && isWorkspaceTrusted"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "bun run build && bun run typecheck && bun test ./test",
+    "package": "bun run build && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/vscode": "~1.91.0",
+    "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.25.0",
+    "prettier": "^3.0.0",
+    "typescript": "^5.9.0",
+    "vscode-languageclient": "^12.0.0",
+    "vscode-oniguruma": "^2.0.0",
+    "vscode-textmate": "^9.0.0",
+    "web-tree-sitter": "0.27.3"
+  },
+  "icon": "icons/bloodier.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/onurceri/bloodier.git"
+  },
+  "bugs": {
+    "url": "https://github.com/onurceri/bloodier/issues"
+  },
+  "homepage": "https://github.com/onurceri/bloodier#readme",
+  "galleryBanner": {
+    "color": "#17181c",
+    "theme": "dark"
+  },
+  "pricing": "Free"
+}

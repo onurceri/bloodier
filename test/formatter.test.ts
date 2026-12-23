@@ -1,0 +1,64 @@
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+// @ts-ignore plain JavaScript module
+import { init, format } from '../src/formatter.mjs'
+
+beforeAll(() => init('dist/web-tree-sitter.wasm', 'dist/tree-sitter-blood.wasm'))
+const body = (s: string) => `fn f() {\n${s}\n}\n`
+
+describe('layout', () => {
+  test('spacing, signatures and one-line blocks', () => {
+    expect(format('pub fn   add( a:u64,b : u64 )->u64{ a+b }')).toBe('pub fn add(a: u64, b: u64) -> u64 { a + b }\n')
+  })
+  test('a long signature gets one parameter per line', () => {
+    expect(format('fn long(first_argument: std.bytes.Bytes, second_argument: Vec<std.bytes.Bytes>, third_argument: u64) -> u64 { 1 }'))
+      .toBe('fn long(\n    first_argument: std.bytes.Bytes,\n    second_argument: Vec<std.bytes.Bytes>,\n    third_argument: u64,\n) -> u64 { 1 }\n')
+  })
+  test('a long signature breaks its parameters before needs and fails', () => {
+    const want = 'fn load(\n    path: std.path.Path,\n    limit: u64,\n    order: SortOrder,\n) -> Vec<User> needs { std.sys.Fs } fails { std.sys.IoError } {\n    1\n}\n'
+    expect(format('fn load(path: std.path.Path, limit: u64, order: SortOrder) -> Vec<User> needs { std.sys.Fs } fails {\n    std.sys.IoError\n} {\n    1\n}')).toBe(want)
+    expect(format(want)).toBe(want)
+  })
+  test('a clause that was split goes back on one line when it fits', () => {
+    expect(format('fn f() fails {\n    A,\n    B,\n} { 1 }')).toBe('fn f() fails { A, B } { 1 }\n')
+  })
+  test('trailing blocks stay attached and chains are indented', () => {
+    expect(format(body('let r = xs\n.filter { x => x > 1 }\n.map { x =>\nx*2\n}')))
+      .toBe(body('    let r = xs\n        .filter { x => x > 1 }\n        .map { x =>\n            x * 2\n        }'))
+  })
+  test('line-end semicolons go, one-line ones stay', () => {
+    expect(format(body('a();\nif x { b(); c() }'))).toBe(body('    a()\n    if x { b(); c() }'))
+  })
+  test('comments are kept', () => {
+    expect(format(body('// one\nlet x = 1   // two\n/// three\nlet y = 2'))).toBe(body('    // one\n    let x = 1 // two\n    /// three\n    let y = 2'))
+  })
+})
+
+describe('meaning', () => {
+  test('a tagged string keeps its tag attached', () => {
+    expect(format(body('let q = sql"SELECT $x"'))).toContain('sql"SELECT $x"')
+  })
+  test('a line-leading -x is its own expression, - x continues the line above', () => {
+    expect(format(body('let k = a + 1\n-k * 2'))).toBe(body('    let k = a + 1\n    -k * 2'))
+    expect(format(body('let k = a + 1\n    - b'))).toContain('\n        - b')
+  })
+  test('multi-line strings are untouched', () => {
+    const s = 'const A: str = """\n   keep   this\n  """\n'
+    expect(format(s)).toBe(s)
+  })
+  test('a one-tuple keeps its comma and parentheses do not gain one', () => {
+    expect(format(body('let a = (x,)\nlet b = (x)'))).toBe(body('    let a = (x,)\n    let b = (x)'))
+  })
+})
+
+test('source with a syntax error is refused', () => expect(format('fn f( {')).toBeNull())
+test('CRLF files stay CRLF', () => expect(format('fn f() {\r\na()\r\n}\r\n')).toBe('fn f() {\r\n    a()\r\n}\r\n'))
+test('empty and comment-only files', () => {
+  expect(format('// only a note\n')).toBe('// only a note\n')
+  expect(format('')).toBe('')
+})
+test('formatting twice changes nothing', () => {
+  const once = format(readFileSync('test/messy.blood', 'utf8'))
+  expect(once).not.toBeNull()
+  expect(format(once)).toBe(once)
+})

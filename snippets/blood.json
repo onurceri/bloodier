@@ -1,0 +1,12 @@
+{
+  "Function": { "prefix": "fn", "body": ["fn ${1:name}(${2}) -> ${3:u64} {", "\t$0", "}"] },
+  "Main": { "prefix": "main", "body": ["pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {", "\tstd.sys.Stdio.write_out(\"${1:hello}\\n\")?", "}"] },
+  "Test": { "prefix": "test", "body": ["test \"${1:what it checks}\" {", "\tassert $0", "}"] },
+  "Property test": { "prefix": "proptest", "body": ["test \"${1:what holds}\" (seed: u64, mut random: std.Tape) {", "\tlet ${2:n} = random.pick(${3:1000})", "\tassert $0", "}"] },
+  "Struct": { "prefix": "struct", "body": ["pub struct ${1:Name} {", "\tpub ${2:field}: ${3:u64},", "}"] },
+  "Enum": { "prefix": "enum", "body": ["pub enum ${1:Name} {", "\t${2:First},", "\t${3:Second},", "}"] },
+  "Match": { "prefix": "match", "body": ["match ${1:value} {", "\t.Some(${2:v}) => $0", "\t.None => ()", "}"] },
+  "If is": { "prefix": "ifis", "body": ["if ${1:value} is .Some(${2:v}) {", "\t$0", "}"] },
+  "Provide": { "prefix": "provide", "body": ["provide { ${1:std.sys.MemFs} } {", "\t$0", "}"] },
+  "Derive": { "prefix": "derive", "body": ["@derive(${1:Eq, Show})"] }
+}
