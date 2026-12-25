@@ -1,12 +1,9 @@
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
 import * as vscode from 'vscode'
-import { projectRoot } from './compiler'
+import { capture, locate, projectRoot } from './compiler'
 import type { Engine } from './engine'
 import { location, readReport, type Report, type TestResult } from './report'
 
-type Data = { name: string; root: string }
+type Data = { name: string; root: string; random: boolean }
 type Options = {
   engine: Engine
   log: vscode.LogOutputChannel
@@ -40,7 +37,7 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
     file.children.replace(found.map(t => {
       const item = file.children.get(`${id}#${t.id}`) ?? controller.createTestItem(`${id}#${t.id}`, t.name, uri)
       item.range = new vscode.Range(t.line, 0, t.endLine, 0)
-      data.set(item, { name: t.id, root })
+      data.set(item, { name: t.id, root, random: t.random })
       return item
     }))
     controller.items.add(file)
@@ -55,24 +52,10 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
   controller.resolveHandler = async item => { if (!item) await scanAll() }
   controller.refreshHandler = scanAll
 
-  function execute(command: string, args: string[], cwd: string, token: vscode.CancellationToken) {
-    return new Promise<{ out: string; err: string }>((done, fail) => {
-      const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
-      const out: Buffer[] = [], err: Buffer[] = []
-      child.stdout.on('data', d => out.push(d))
-      child.stderr.on('data', d => err.push(d))
-      const stop = token.onCancellationRequested(() => child.kill())
-      child.on('error', e => { stop.dispose(); fail(e) })
-      child.on('close', () => { stop.dispose(); done({ out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() }) })
-    })
-  }
-
-  /** Compiler paths are relative to the package or to the workspace around it. */
   function resolve(path: string, root: string): vscode.Uri | undefined {
-    for (let dir = root; ; dir = dirname(dir)) {
-      if (existsSync(join(dir, path))) return vscode.Uri.file(join(dir, path))
-      if (dir === dirname(dir) || !vscode.workspace.getWorkspaceFolder(vscode.Uri.file(dir))) return undefined
-    }
+    const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(root))
+    const file = locate(path, root, folder?.uri.fsPath ?? root)
+    return file ? vscode.Uri.file(file) : undefined
   }
 
   function show(run: vscode.TestRun, item: vscode.TestItem, r: TestResult, root: string) {
@@ -88,7 +71,7 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
     else run.failed(item, message)
   }
 
-  async function runTests(request: vscode.TestRunRequest, token: vscode.CancellationToken) {
+  async function runTests(request: vscode.TestRunRequest, token: vscode.CancellationToken, flags: string[] = [], wanted = (_: Data) => true) {
     const command = await compiler()
     if (!command) return
     if (!request.include) await scanAll()
@@ -98,12 +81,16 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
       if (excluded.has(item)) return
       const d = data.get(item)
       if (!d) { item.children.forEach(add); return }
+      if (!wanted(d)) return
       if (!byRoot.has(d.root)) byRoot.set(d.root, new Map())
       byRoot.get(d.root)!.set(d.name, item)
     }
     if (request.include) request.include.forEach(add)
     else controller.items.forEach(add)
 
+    if (!byRoot.size) { void vscode.window.showInformationMessage('None of these tests can run this way: fuzzing needs a test that takes random input.'); return }
+    const abort = new AbortController()
+    const stop = token.onCancellationRequested(() => abort.abort())
     const run = controller.createTestRun(request)
     for (const items of byRoot.values()) for (const item of items.values()) run.enqueued(item)
     try {
@@ -114,7 +101,7 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
           for (const n of batch) run.started(items.get(n)!)
           let report: Report | undefined, trouble = ''
           try {
-            const { out, err } = await execute(command, ['--json', 'test', ...batch], root, token)
+            const { out, err } = await capture(command, ['--json', 'test', ...flags, ...batch], root, abort.signal)
             report = readReport(out)
             trouble = (report?.problems.join('\n\n') || err || out).trim()
           } catch (e) { trouble = String(e) }
@@ -133,11 +120,14 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
         }
       }
     } finally {
+      stop.dispose()
       run.end()
       void vscode.commands.executeCommand('setContext', 'bloodier.replayable', [...replays.keys()])
     }
   }
-  controller.createRunProfile('Run', vscode.TestRunProfileKind.Run, runTests, true)
+  controller.createRunProfile('Run', vscode.TestRunProfileKind.Run, (r, t) => runTests(r, t), true)
+  controller.createRunProfile('Run (Release)', vscode.TestRunProfileKind.Run, (r, t) => runTests(r, t, ['--release']))
+  controller.createRunProfile('Fuzz for 10 Seconds per Test', vscode.TestRunProfileKind.Run, (r, t) => runTests(r, t, ['--fuzz', '10s'], d => d.random))
 
   const timers = new Map<string, NodeJS.Timeout>()
   const watcher = vscode.workspace.createFileSystemWatcher(FILES)

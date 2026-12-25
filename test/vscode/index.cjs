@@ -1,6 +1,7 @@
-// Runs inside VS Code: BLOODIER_PROJECT is a Blood project, BLOODIER_RESULT receives the outcome.
+// Runs inside VS Code: BLOODIER_PROJECT is a Blood project, BLOODIER_RESULT receives each step's outcome,
+// BLOODIER_PART is the group of steps to run. `editor` uses commands that only work in the focused window, so it runs alone.
 const vscode = require('vscode'), fs = require('node:fs'), path = require('node:path'), assert = require('node:assert')
-const until = async (what, f) => { for (let i = 0; i < 80; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 250)) } throw new Error('timed out: ' + what) }
+const until = async (what, f) => { for (let i = 0; i < 60; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 250)) } throw new Error('timed out: ' + what) }
 const TESTS = `namespace hello.math
 
 test "adds" {
@@ -24,16 +25,32 @@ test "says \\"hi\\"" {
 }
 `
 exports.run = async () => {
-  const out = [], step = async (name, f) => { try { await f(); out.push('ok   ' + name) } catch (e) { out.push('FAIL ' + name + ': ' + e.message) } }
+  const step = async (name, f) => {
+    let timer, line = 'ok   ' + name
+    try { await Promise.race([f(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('took longer than 25 s')), 25_000) })]) } catch (e) { line = 'FAIL ' + name + ': ' + e.message + (vscode.window.state.focused ? '' : ' (the window has no focus)') }
+    clearTimeout(timer)
+    fs.appendFileSync(process.env.BLOODIER_RESULT, line + '\n')
+  }
   const uri = vscode.Uri.file(path.join(process.env.BLOODIER_PROJECT, 'hello/main.blood'))
   const doc = await vscode.workspace.openTextDocument(uri)
-  const editor = await vscode.window.showTextDocument(doc)
-  const set = text => editor.edit(e => e.replace(new vscode.Range(0, 0, doc.lineCount, 0), text))
+  const view = await vscode.window.showTextDocument(doc)
+  const set = text => view.edit(e => e.replace(new vscode.Range(0, 0, doc.lineCount, 0), text))
+  const parts = { editor, language, tests }
+  await parts[process.env.BLOODIER_PART]()
+  fs.appendFileSync(process.env.BLOODIER_RESULT, 'done\n')
+
+  async function editor() {
   await step('.blood files get the Blood language', async () => assert.equal(doc.languageId, 'blood'))
   await step('Format Document', async () => {
     await set('namespace hello;\npub fn main( ){ let x:u64=1+2; }\n')
     await vscode.commands.executeCommand('editor.action.formatDocument')
     await until('formatted text', () => doc.getText() === 'namespace hello\npub fn main() { let x: u64 = 1 + 2 }\n')
+  })
+  await step('Format Selection changes only the selected lines', async () => {
+    await set('namespace hello\nfn a( ) {}\n\nfn b( ) {}\n')
+    view.selection = new vscode.Selection(3, 0, 3, 5)
+    await vscode.commands.executeCommand('editor.action.formatSelection')
+    await until('one line', () => doc.getText() === 'namespace hello\nfn a( ) {}\n\nfn b() {}\n')
   })
   await step('a file with a syntax error is left alone', async () => {
     await set('namespace hello\nfn f( {\n')
@@ -61,6 +78,77 @@ exports.run = async () => {
     await vscode.commands.executeCommand('bloodier.check')
     assert.equal(await done, 0)
   })
+  }
+
+  async function language() {
+  // Lints, references and completion need a project that compiles.
+  const MAIN = 'namespace hello\n\n/// Adds.\npub fn add(a: u64, b: u64) -> u64 { a + b }\n\npub struct Point { x: u64 }\n\npub fn main() {\n    let left: u64 = 3\n    let p = Point { x: add(1, 2) }\n    assert "${add(p.x, 1)}" == "4"\n}\n'
+  await set(MAIN)
+  await doc.save()
+  const mathUri = vscode.Uri.file(path.join(process.env.BLOODIER_PROJECT, 'hello/use.blood'))
+  fs.writeFileSync(mathUri.fsPath, 'namespace hello.use\n\npub fn twice(n: u64) -> u64 { hello.add(n, n) }\n')
+  const lints = () => vscode.languages.getDiagnostics(uri).filter(d => d.source === 'blood lint')
+  await step('lints appear after saving', async () => {
+    await doc.save()
+    await until('two lints', () => lints().length === 2)
+    assert.deepEqual(lints().map(d => [d.code, d.range.start.line, doc.getText(d.range)]).sort(), [['unmarked_copy', 5, 'Point'], ['unused_local', 8, 'let left: u64 = 3']])
+  })
+  await step('find all references: declaration, interpolation and other files, also from a use', async () => {
+    await new Promise(r => setTimeout(r, 1000))
+    const want = ['main.blood:3', 'main.blood:9', 'main.blood:10', 'use.blood:2'].sort()
+    for (const at of [new vscode.Position(3, 8), new vscode.Position(9, 24)]) {
+      const got = await until('references', async () => { const r = await vscode.commands.executeCommand('vscode.executeReferenceProvider', uri, at); return r.length && r })
+      assert.deepEqual(got.map(l => path.basename(l.uri.fsPath) + ':' + l.range.start.line).sort(), want)
+    }
+  })
+  const labels = async (at, trigger, resolve) => (await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, at, trigger, resolve)).items
+  await step('completion knows the project and std, with documentation', async () => {
+    await view.edit(e => e.insert(new vscode.Position(11, 0), '    std.json.\n'))
+    const items = await until('std names', async () => { const i = await labels(new vscode.Position(11, 13), '.'); return i.some(x => x.label === 'encode') && i })
+    assert.ok(!items.some(x => x.label === 'match'))
+    const own = await until('project names', async () => { const i = await labels(new vscode.Position(10, 4), undefined, 5); return i.find(x => x.label === 'add')?.detail && i })
+    for (const n of ['add', 'Point', 'std', 'left', 'match']) assert.ok(own.some(x => x.label === n), n)
+    const add = own.find(x => x.label === 'add')
+    assert.match(add.detail, /pub fn add/)
+    assert.match(String(add.documentation?.value), /Adds/)
+    await set(MAIN)
+    await doc.save()
+  })
+  await step('quick fixes: mark as unused, and the compiler\'s own fix', async () => {
+    await until('two lints', () => lints().length === 2)
+    const actions = line => vscode.commands.executeCommand('vscode.executeCodeActionProvider', uri, new vscode.Range(line, 5, line, 8), vscode.CodeActionKind.QuickFix.value)
+    const mark = (await actions(8)).find(a => /unused/.test(a.title))
+    await vscode.workspace.applyEdit(mark.edit)
+    assert.match(doc.lineAt(8).text, /let _left: u64/)
+    await doc.save()
+    await until('one lint', () => lints().length === 1)
+    const at = lints()[0].range
+    const fix = (await vscode.commands.executeCommand('vscode.executeCodeActionProvider', uri, at, vscode.CodeActionKind.QuickFix.value)).find(a => /Apply/.test(a.title))
+    await vscode.commands.executeCommand(fix.command.command, ...fix.command.arguments)
+    await until('the fixed file', () => /@derive\(Copy\)/.test(doc.getText()))
+    await until('no lints', () => lints().length === 0)
+  })
+  fs.rmSync(mathUri.fsPath)
+  await step('Run above main runs it', async () => {
+    await set('namespace hello\npub fn main() {}\n')
+    const [lens] = await until('lenses', async () => { const l = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri, 5); return l.length === 2 && l })
+    const done = new Promise(r => vscode.tasks.onDidEndTaskProcess(e => e.execution.task.name === 'blood run' && r(e.exitCode)))
+    await vscode.commands.executeCommand(lens.command.command, ...lens.command.arguments)
+    assert.equal(await done, 0)
+  })
+  await step('tasks are offered, and an error in a closed file reaches Problems', async () => {
+    const tasks = await vscode.tasks.fetchTasks({ type: 'blood' })
+    assert.deepEqual(tasks.map(t => t.name).sort(), ['blood build', 'blood check', 'blood lint', 'blood run', 'blood test'])
+    const bad = vscode.Uri.file(path.join(process.env.BLOODIER_PROJECT, 'hello/bad.blood'))
+    fs.writeFileSync(bad.fsPath, 'namespace hello.bad\n\nfn f() -> u64 { "a" }\n')
+    await vscode.commands.executeCommand('bloodier.check')
+    const [d] = await until('a problem', () => { const l = vscode.languages.getDiagnostics(bad); return l.length && l })
+    assert.equal(d.range.start.line, 2)
+    fs.rmSync(bad.fsPath)
+  })
+  }
+
+  async function tests() {
   // Leave a file that compiles, on disk too: the test run reads the project from disk.
   await set('namespace hello\npub fn main() {}\n')
   await doc.save()
@@ -118,5 +206,5 @@ exports.run = async () => {
     assert.equal(STATE[t.taskStates[0].state], 'errored')
     assert.match(String(t.taskStates[0].messages[0].message.value ?? t.taskStates[0].messages[0].message), /unterminated/)
   })
-  fs.writeFileSync(process.env.BLOODIER_RESULT, out.join('\n') + '\n')
+  }
 }

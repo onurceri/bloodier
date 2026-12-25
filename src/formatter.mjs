@@ -22,6 +22,11 @@ export async function init(runtime, grammar) {
   p.setLanguage(await Language.load(grammar))
   parser = p
 }
+/** Hands `use` the root of the syntax tree, which is only valid during the call. */
+export function withTree(src, use) {
+  const tree = parser.parse(src)
+  try { return use(tree.rootNode) } finally { tree.delete() }
+}
 const ATOM = new Set(['string','raw_string','block_string','bytes_string','c_string','char','number','line_comment','doc_comment','shebang','pin'])
 const COMMENT = new Set(['line_comment','doc_comment'])
 export function parse(src) {
@@ -151,21 +156,78 @@ const SEMI_PARENTS = new Set(['statement','let_statement','defer_statement','nam
  * declare several namespaces; each one covers what follows it.
  */
 export function findTests(src) {
-  const tree = parser.parse(src)
-  try {
+  return withTree(src, root => {
     let namespace = ''
     const tests = []
-    for (const n of tree.rootNode.namedChildren) {
+    for (const n of root.namedChildren) {
       if (n.type === 'namespace_item') namespace = n.namedChildren.filter(k => k.type === 'identifier').map(k => k.text).join('.')
       if (n.type !== 'test_item') continue
       const name = n.childForFieldName('name')
       if (!name || !namespace) continue
       let text
       try { text = JSON.parse(name.text) } catch { text = name.text.slice(1, -1) }
-      tests.push({ id: `${namespace}.${text}`, name: text, line: n.startPosition.row, endLine: n.endPosition.row })
+      tests.push({ id: `${namespace}.${text}`, name: text, line: n.startPosition.row, endLine: n.endPosition.row, random: !!n.childForFieldName('parameters') || n.namedChildren.some(k => k.type === 'parameters') })
     }
     return tests
-  } finally { tree.delete() }
+  })
+}
+
+/** A check that other text is the same code as `src`; undefined when `src` does not parse. */
+function sameCode(src) {
+  const A = parse(src)
+  if (!A) return
+  const a = signature(A)
+  return o => {
+    const B = parse(o)
+    if (!B) return false
+    const b = signature(B)
+    return a.code === b.code && a.comments === b.comments && !breaks(A, B).length
+  }
+}
+/** Changed line groups between two texts: lines `from..to` of `a` become lines `newFrom..newTo` of `b` (ends excluded). */
+export function lineChanges(a, b) {
+  let top = 0, enda = a.length, endb = b.length
+  while (top < enda && top < endb && a[top] === b[top]) top++
+  while (enda > top && endb > top && a[enda - 1] === b[endb - 1]) { enda--; endb-- }
+  const n = enda - top, m = endb - top
+  if (!n && !m) return []
+  if (n * m > 25e6) return [{ from: top, to: enda, newFrom: top, newTo: endb }]
+  const w = m + 1, len = new Uint16Array((n + 1) * w) // longest common run of lines from (i, j) on
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    len[i * w + j] = a[top + i] === b[top + j] ? len[(i + 1) * w + j + 1] + 1 : Math.max(len[(i + 1) * w + j], len[i * w + j + 1])
+  }
+  const out = []
+  let i = 0, j = 0
+  while (i < n || j < m) {
+    if (i < n && j < m && a[top + i] === b[top + j]) { i++; j++; continue }
+    const from = i, newFrom = j
+    while ((i < n || j < m) && !(i < n && j < m && a[top + i] === b[top + j])) {
+      if (j >= m || i < n && len[(i + 1) * w + j] >= len[i * w + j + 1]) i++; else j++
+    }
+    out.push({ from: top + from, to: top + i, newFrom: top + newFrom, newTo: top + j })
+  }
+  return out
+}
+/**
+ * Formats only what touches the given line ranges (from 0, ends included). Returns the whole text, or null
+ * when the file cannot be formatted or when the mix of old and new lines would not be the same code.
+ */
+export function formatRanges(input, ranges, options) {
+  const full = format(input, options)
+  if (full == null || full === input) return full
+  const crlf = input.includes('\r\n'), lf = s => s.replace(/\r\n/g, '\n')
+  const src = lf(input), a = src.split('\n'), b = lf(full).split('\n')
+  const touched = c => ranges.some(r => c.from <= r.end && Math.max(c.to - 1, c.from) >= r.start)
+  // Neighbouring lines that only change their spacing are changes of their own.
+  const bare = l => l.replace(/\s+/g, '')
+  const split = c => c.to - c.from === c.newTo - c.newFrom && a.slice(c.from, c.to).every((l, i) => bare(l) === bare(b[c.newFrom + i]))
+    ? a.slice(c.from, c.to).map((_, i) => ({ from: c.from + i, to: c.from + i + 1, newFrom: c.newFrom + i, newTo: c.newFrom + i + 1 })) : [c]
+  const out = a.slice()
+  for (const c of lineChanges(a, b).flatMap(split).filter(touched).reverse()) out.splice(c.from, c.to - c.from, ...b.slice(c.newFrom, c.newTo))
+  const text = out.join('\n')
+  if (text === src) return input
+  if (!sameCode(src)?.(text)) return null
+  return crlf ? text.replace(/\n/g, '\r\n') : text
 }
 
 /**
@@ -176,15 +238,8 @@ export function format(input, { printWidth = 100 } = {}) {
   const crlf = input.includes('\r\n')
   const src = crlf ? input.replace(/\r\n/g, '\n') : input
   if (!src.trim()) return ''
-  const A = parse(src)
-  if (!A) return null
-  const a = signature(A)
-  const same = o => {
-    const B = parse(o)
-    if (!B) return false
-    const b = signature(B)
-    return a.code === b.code && a.comments === b.comments && !breaks(A, B).length
-  }
+  const same = sameCode(src)
+  if (!same) return null
   for (const keepSemi of [false, true]) {
     // Repeat until formatting the result changes nothing.
     let prev = render(src, printWidth, keepSemi)

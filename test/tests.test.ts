@@ -7,7 +7,7 @@ beforeAll(() => init('dist/web-tree-sitter.wasm', 'dist/tree-sitter-blood.wasm')
 
 test('tests are found by namespace, name and lines, also next to a syntax error', () => {
   const src = 'namespace a.b\n\ntest "one" {\n    assert true\n}\n\ntest "says \\"hi\\"" (seed: u64) {\n}\n\nfn broken( {\n'
-  expect(findTests(src)).toEqual([{ id: 'a.b.one', name: 'one', line: 2, endLine: 4 }, { id: 'a.b.says "hi"', name: 'says "hi"', line: 6, endLine: 7 }])
+  expect(findTests(src)).toEqual([{ id: 'a.b.one', name: 'one', line: 2, endLine: 4, random: false }, { id: 'a.b.says "hi"', name: 'says "hi"', line: 6, endLine: 7, random: true }])
 })
 test('each namespace covers the tests after it', () => {
   const src = 'namespace a;\ntest "x" {}\nnamespace a.b;\ntest "x" {}\nnamespace a;\ntest "y" {}\n'

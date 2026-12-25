@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { accessSync, constants, existsSync, statSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
@@ -20,4 +21,27 @@ export function projectRoot(file: string, stop: string): string | undefined {
     if (existsSync(join(dir, 'package.blood')) || existsSync(join(dir, 'workspace.blood'))) return dir
     if (dir === stop || dir === dirname(dir)) return undefined
   }
+}
+
+/** A file the compiler named: its paths are relative to the package or to a workspace around it, up to `stop`. */
+export function locate(path: string, root: string, stop: string): string | undefined {
+  for (let dir = root; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, path))) return join(dir, path)
+    if (dir === stop || dir === dirname(dir)) return undefined
+  }
+}
+
+/** Runs the compiler and collects what it prints. Aborting stops the process; the promise then still resolves. */
+export function capture(command: string, args: string[], cwd: string, signal?: AbortSignal) {
+  return new Promise<{ out: string; err: string }>((done, fail) => {
+    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    const out: Buffer[] = [], err: Buffer[] = []
+    const stop = () => { child.kill() }
+    child.stdout.on('data', d => out.push(d))
+    child.stderr.on('data', d => err.push(d))
+    if (signal?.aborted) stop()
+    signal?.addEventListener('abort', stop)
+    child.on('error', e => { signal?.removeEventListener('abort', stop); fail(e) })
+    child.on('close', () => { signal?.removeEventListener('abort', stop); done({ out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() }) })
+  })
 }

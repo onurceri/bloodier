@@ -3,7 +3,10 @@ import { Worker } from 'node:worker_threads'
 
 const TIMEOUT_MS = 20_000
 
-export type FoundTest = { id: string; name: string; line: number; endLine: number }
+export type FoundTest = { id: string; name: string; line: number; endLine: number; /** Takes random input. */ random: boolean }
+export type Spot = { line: number; start: number; end: number }
+export type FoundSymbol = { name: string; kind: string; line: number; endLine: number; at: Spot }
+export type Lines = { start: number; end: number }
 type Reply<T> = { id: number; value?: T; error?: string }
 
 /** Runs the formatter and the parser on their own thread; a crashed or stuck thread is replaced on the next request. */
@@ -13,8 +16,10 @@ export class Engine {
   private nextId = 0
   constructor(private dist: string) {}
 
-  format(text: string, printWidth: number) { return this.request<string | null>({ kind: 'format', text, printWidth }) }
+  format(text: string, printWidth: number, ranges?: Lines[]) { return this.request<string | null>({ kind: 'format', text, printWidth, ranges }) }
   findTests(text: string) { return this.request<FoundTest[]>({ kind: 'tests', text }) }
+  async symbols(text: string) { return (await this.request<FoundSymbol[]>({ kind: 'symbols', text })).value ?? [] }
+  async uses(text: string, word: string) { return (await this.request<Spot[]>({ kind: 'name', text, word })).value ?? [] }
 
   private async request<T>(message: object): Promise<{ value?: T; error?: string }> {
     const id = this.nextId++

@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- Completion for your project, `std` and keywords, with signatures and documentation.
+- Find All References across the project.
+- Lints appear when you open or save a file. Quick fixes apply the compiler's own fixes or mark a local as unused, and **Blood: Fix Lints in File** fixes the whole file.
+- Format Selection, and formatting only changed lines on save.
+- **Run** and **Run (Release)** above `main`. A file outside a project runs as a script.
+- Test Explorer: run tests in release mode, or fuzz the ones that take random input.
+- Check, Build, Test, Run and Lint are VS Code tasks, and their errors go to the Problems view.
+- The language status menu shows the Blood version in use.
 - A failed test shows the compared values first, such as `90 != 80`.
 - The README and the description present the Test Explorer.
 

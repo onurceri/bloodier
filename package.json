@@ -1,8 +1,8 @@
 {
   "name": "bloodier",
   "displayName": "Bloodier: Blood Formatter & Language Support",
-  "description": "Code formatter, Test Explorer, syntax highlighting and compiler errors for the Blood language. Community project, not official.",
-  "version": "0.2.0",
+  "description": "Code formatter, Test Explorer, completion, find references, lints and compiler errors for the Blood language. Community project, not official.",
+  "version": "0.3.0",
   "publisher": "bloodier",
   "license": "MIT",
   "private": true,
@@ -12,6 +12,8 @@
   "categories": [
     "Programming Languages",
     "Formatters",
+    "Linters",
+    "Testing",
     "Snippets"
   ],
   "keywords": [
@@ -99,6 +101,16 @@
           ],
           "default": "auto",
           "markdownDescription": "Start `blood lsp` for errors, hover and go to definition. `auto` turns it off when the official Blood extension provides its own."
+        },
+        "bloodier.lintOnSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show what `blood lint` finds in a file when you open or save it."
+        },
+        "bloodier.runLens": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show **Run** above `main`."
         }
       }
     },
@@ -139,6 +151,11 @@
         "title": "Replay Failure in Terminal",
         "category": "Blood",
         "icon": "$(debug-rerun)"
+      },
+      {
+        "command": "bloodier.fixLints",
+        "title": "Fix Lints in File",
+        "category": "Blood"
       }
     ],
     "menus": {
@@ -159,9 +176,92 @@
         {
           "command": "bloodier.replayTest",
           "when": "false"
+        },
+        {
+          "command": "bloodier.fixLints",
+          "when": "resourceLangId == blood && isWorkspaceTrusted"
         }
       ]
-    }
+    },
+    "taskDefinitions": [
+      {
+        "type": "blood",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "run",
+              "test",
+              "check",
+              "build",
+              "lint"
+            ],
+            "description": "What the compiler does."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "More arguments, such as --release."
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "blood",
+        "label": "Blood errors",
+        "owner": "blood",
+        "source": "blood",
+        "applyTo": "closedDocuments",
+        "fileLocation": [
+          "search",
+          {
+            "include": [
+              "${workspaceFolder}"
+            ]
+          }
+        ],
+        "severity": "error",
+        "pattern": {
+          "regexp": "^\\[\\w+\\] rejected (\\w+): (.*) at (\\S+\\.blood):(\\d+):(\\d+)(?: \\(expr \\d+\\))?$",
+          "code": 1,
+          "message": 2,
+          "file": 3,
+          "line": 4,
+          "column": 5
+        }
+      },
+      {
+        "name": "blood-lint",
+        "label": "Blood lints",
+        "owner": "blood-lint",
+        "source": "blood lint",
+        "severity": "info",
+        "applyTo": "closedDocuments",
+        "fileLocation": [
+          "search",
+          {
+            "include": [
+              "${workspaceFolder}"
+            ]
+          }
+        ],
+        "pattern": {
+          "regexp": "^(\\S+\\.blood):(\\d+):(\\d+): (warning|advice) lint\\[(\\w+)\\] \\([^)]*\\): (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "code": 5,
+          "message": 6
+        }
+      }
+    ]
   },
   "scripts": {
     "build": "node build.mjs",
