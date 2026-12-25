@@ -2,7 +2,7 @@
   "name": "bloodier",
   "displayName": "Bloodier: Blood Formatter & Language Support",
   "description": "Code formatter, Test Explorer, completion, find references, lints and compiler errors for the Blood language. Community project, not official.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "bloodier",
   "license": "MIT",
   "private": true,
@@ -156,6 +156,11 @@
         "command": "bloodier.fixLints",
         "title": "Fix Lints in File",
         "category": "Blood"
+      },
+      {
+        "command": "bloodier.runWithArguments",
+        "title": "Run with Arguments…",
+        "category": "Blood"
       }
     ],
     "menus": {
@@ -179,6 +184,10 @@
         },
         {
           "command": "bloodier.fixLints",
+          "when": "resourceLangId == blood && isWorkspaceTrusted"
+        },
+        {
+          "command": "bloodier.runWithArguments",
           "when": "resourceLangId == blood && isWorkspaceTrusted"
         }
       ]

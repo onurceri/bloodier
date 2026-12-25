@@ -131,10 +131,24 @@ exports.run = async () => {
   fs.rmSync(mathUri.fsPath)
   await step('Run above main runs it', async () => {
     await set('namespace hello\npub fn main() {}\n')
-    const [lens] = await until('lenses', async () => { const l = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri, 5); return l.length === 2 && l })
+    const [lens] = await until('lenses', async () => { const l = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri, 5); return l.length === 3 && l })
     const done = new Promise(r => vscode.tasks.onDidEndTaskProcess(e => e.execution.task.name === 'blood run' && r(e.exitCode)))
     await vscode.commands.executeCommand(lens.command.command, ...lens.command.arguments)
     assert.equal(await done, 0)
+  })
+  await step('Run with Arguments passes them on and remembers them', async () => {
+    await set('namespace hello\npub fn main() -> u8 needs { std.sys.Env } {\n    let a = std.os.args()\n    if a.len() == 2 && a[0] == "x y" && a[1] == "--json" { 7 } else { 99 }\n}\n')
+    const runs = []
+    const sub = vscode.tasks.onDidEndTaskProcess(e => runs.push([e.execution.task.execution.args, e.exitCode]))
+    await vscode.commands.executeCommand('bloodier.runWithArguments', uri, 'hello.main', '"x y" --json')
+    await until('the first run', () => runs.length === 1)
+    const asked = vscode.commands.executeCommand('bloodier.runWithArguments') // the box starts with the last arguments
+    await new Promise(r => setTimeout(r, 1000))
+    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem')
+    await asked
+    await until('the second run', () => runs.length === 2)
+    sub.dispose()
+    assert.equal(JSON.stringify(runs), JSON.stringify(Array(2).fill([['run', 'hello.main', '--', 'x y', '--json'], 7])))
   })
   await step('tasks are offered, and an error in a closed file reaches Problems', async () => {
     const tasks = await vscode.tasks.fetchTasks({ type: 'blood' })

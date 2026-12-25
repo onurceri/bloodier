@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- **Run with Arguments…** above `main` and in the Command Palette. It remembers the last arguments you used.
+
 ## 0.3.0
 
 - Completion for your project, `std` and keywords, with signatures and documentation.

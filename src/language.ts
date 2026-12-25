@@ -264,6 +264,8 @@ export function registerCompletion(options: Options): vscode.Disposable {
 }
 
 // ---- Run above main ------------------------------------------------------
+export const isMain = (s: FoundSymbol) => s.kind === 'fn' && /(^|\.)main$/.test(s.name)
+
 export function registerRunLens({ engine }: Options): vscode.Disposable {
   const changed = new vscode.EventEmitter<void>()
   return vscode.Disposable.from(
@@ -274,9 +276,10 @@ export function registerRunLens({ engine }: Options): vscode.Disposable {
       onDidChangeCodeLenses: changed.event,
       async provideCodeLenses(doc) {
         if (!vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('bloodier').get('runLens', true)) return []
-        return (await engine.symbols(doc.getText())).filter(s => s.kind === 'fn' && /(^|\.)main$/.test(s.name)).flatMap(s => [
+        return (await engine.symbols(doc.getText())).filter(isMain).flatMap(s => [
           new vscode.CodeLens(range(s.at), { title: '$(play) Run', command: 'bloodier.runMain', arguments: [doc.uri, s.name] }),
           new vscode.CodeLens(range(s.at), { title: 'Run (Release)', command: 'bloodier.runMain', arguments: [doc.uri, s.name, true] }),
+          new vscode.CodeLens(range(s.at), { title: 'Run with Arguments…', command: 'bloodier.runWithArguments', arguments: [doc.uri, s.name] }),
         ])
       },
     }),

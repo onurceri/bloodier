@@ -39,6 +39,7 @@ It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/ite
 
 - **Format a file:** run **Format Document** (`Shift+Option+F` on macOS, `Shift+Alt+F` on Windows).
 - **Run something:** click **Run** above `main`, or open the Command Palette and type `Blood:`. The play button in the editor title runs the project.
+- **Run with arguments:** click **Run with Arguments…** above `main` and type them as in a terminal, such as `check --json`. The last ones are remembered.
 - **Build:** **Run Build Task** (`Cmd+Shift+B` or `Ctrl+Shift+B`) offers Check and Build. Errors in files you don't have open are listed in the Problems view too.
 - **Fix a lint:** put the cursor on it and open the quick fixes, or run **Blood: Fix Lints in File**. This saves the file first.
 - **Run a test:** click the play icon next to it, or open the **Testing** view to run a file or the whole project.

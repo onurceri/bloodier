@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { findCompiler, projectRoot } from '../src/compiler'
+import { findCompiler, projectRoot, splitArguments } from '../src/compiler'
 
 function inTemp(run: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'bloodier-'))
@@ -27,3 +27,11 @@ test('the project root is the nearest manifest inside the workspace folder', () 
   writeFileSync(join(dir, 'app/package.blood'), '')
   expect(projectRoot(join(dir, 'app/src/a.blood'), dir)).toBe(join(dir, 'app'))
 }))
+
+test('typed arguments split like in a shell', () => {
+  expect(splitArguments('  check   --json ')).toEqual(['check', '--json'])
+  expect(splitArguments(`a "b c" 'd "e"' f"g h"i ""`)).toEqual(['a', 'b c', 'd "e"', 'fg hi', ''])
+  expect(splitArguments(String.raw`a\ b "c\"d" 'e\f' "g\h"`)).toEqual(['a b', 'c"d', String.raw`e\f`, String.raw`g\h`])
+  expect(splitArguments('')).toEqual([])
+  expect(splitArguments('a "b')).toBeUndefined()
+})
