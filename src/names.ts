@@ -1,8 +1,10 @@
 /** Names the compiler knows, arranged for completion. */
-export type Known = { name: string; kind: string; sig: string }
+export type Known = { name: string; kind: string; sig: string; file?: string }
 /** `known` is missing for a part of a path that is only a namespace. */
 export type Entry = { label: string; path: string; known?: Known }
 export type Names = Map<string, Map<string, Entry>>
+export type PostfixSnippet = { label: string; detail: string; snippet: string }
+export type Caller = { name: string; kind?: string; file: string; line: number }
 
 /** Reads what `blood --json map --sig` prints; undefined when it is something else. */
 export function readNames(text: string, publicOnly = false): Known[] | undefined {
@@ -11,7 +13,44 @@ export function readNames(text: string, publicOnly = false): Known[] | undefined
   if (!Array.isArray(json?.sigs)) return undefined
   return json.sigs
     .filter((s: any) => s.kind !== 'impl' && s.kind !== 'test' && (!publicOnly || /^pub /.test(s.sig)))
-    .map((s: any): Known => ({ name: String(s.name).replace(/r#/g, ''), kind: s.kind, sig: String(s.sig) }))
+    .map((s: any): Known => ({ name: String(s.name).replace(/r#/g, ''), kind: s.kind, sig: String(s.sig), file: s.file ? String(s.file) : undefined }))
+}
+
+/** Reads single- or multi-symbol `blood --json show --callers` output into a map by target name. */
+export function readCallers(text: string): Map<string, Caller[]> | undefined {
+  let json: any
+  try { json = JSON.parse(text) } catch { return undefined }
+  const out = new Map<string, Caller[]>()
+  const add = (item: any) => {
+    if (typeof item?.target === 'string' && Array.isArray(item.callers)) {
+      out.set(item.target.replace(/r#/g, ''), item.callers)
+    }
+  }
+  if (Array.isArray(json?.items)) json.items.forEach(add)
+  else add(json)
+  return out.size ? out : undefined
+}
+
+const escapeSnippet = (s: string) => s.replace(/[\\$}]/g, '\\$&')
+
+/** Postfix completion snippets for an expression before `.<prefix>`. */
+export function postfixItems(expr: string, prefix: string, standalone: boolean): PostfixSnippet[] {
+  const safe = escapeSnippet(expr)
+  const dbg = /^[A-Za-z_]\w*$/.test(expr) ? 'dbg("\\$' + safe + '")$0' : 'dbg("\\${' + safe + '}")$0'
+  const all: (PostfixSnippet & { standalone?: boolean })[] = [
+    { label: 'if', detail: `if ${expr} { ... }`, snippet: `if ${safe} {\n\t$0\n}` },
+    { label: 'while', detail: `while ${expr} { ... }`, snippet: `while ${safe} {\n\t$0\n}` },
+    { label: 'match', detail: `match ${expr} { ... }`, snippet: `match ${safe} {\n\t$0\n}` },
+    { label: 'let', detail: `let name = ${expr}`, snippet: `let \${1:name} = ${safe}$0`, standalone: true },
+    { label: 'return', detail: `return ${expr}`, snippet: `return ${safe}$0`, standalone: true },
+    { label: 'dbg', detail: `dbg("${expr}")`, snippet: dbg },
+    { label: 'try', detail: `try ${expr}`, snippet: `try ${safe}$0` },
+    { label: 'not', detail: `!${expr}`, snippet: `!${safe}$0` },
+    { label: 'some', detail: `.Some(${expr})`, snippet: `.Some(${safe})$0` },
+    { label: 'ok', detail: `.Ok(${expr})`, snippet: `.Ok(${safe})$0` },
+    { label: 'err', detail: `.Err(${expr})`, snippet: `.Err(${safe})$0` },
+  ]
+  return all.filter(t => (!t.standalone || standalone) && t.label.startsWith(prefix)).map(({ label, detail, snippet }) => ({ label, detail, snippet }))
 }
 
 export function arrange(...lists: Known[][]): Names {

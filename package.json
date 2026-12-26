@@ -63,6 +63,11 @@
         "path": "./syntaxes/blood.tmLanguage.json"
       }
     ],
+    "breakpoints": [
+      {
+        "language": "blood"
+      }
+    ],
     "snippets": [
       {
         "language": "blood",
@@ -110,7 +115,12 @@
         "bloodier.runLens": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show **Run** above `main`."
+          "markdownDescription": "Show **Run** and **Debug** above `main`."
+        },
+        "bloodier.referencesLens": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show reference counts above top-level declarations."
         }
       }
     },
@@ -120,6 +130,12 @@
         "title": "Run",
         "category": "Blood",
         "icon": "$(play)"
+      },
+      {
+        "command": "bloodier.debug",
+        "title": "Debug",
+        "category": "Blood",
+        "icon": "$(debug-alt)"
       },
       {
         "command": "bloodier.test",
@@ -155,6 +171,11 @@
       {
         "command": "bloodier.fixLints",
         "title": "Fix Lints in File",
+        "category": "Blood"
+      },
+      {
+        "command": "bloodier.updateCompiler",
+        "title": "Install / Update Compiler",
         "category": "Blood"
       }
     ],

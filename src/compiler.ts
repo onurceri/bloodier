@@ -9,9 +9,13 @@ function runnable(path: string): boolean {
 }
 
 /** The `blood` compiler: the setting, else PATH, else the installer's default folder. */
-export function findCompiler(setting: string, pathVar: string | undefined, home: string): string | undefined {
+export function findCompiler(setting: string, pathVar: string | undefined, home: string, localAppData = process.env.LOCALAPPDATA): string | undefined {
   if (setting) return runnable(setting) ? setting : undefined
-  const dirs = [...(pathVar ?? '').split(delimiter).filter(Boolean), join(home, '.blood', 'bin')]
+  const dirs = [
+    ...(pathVar ?? '').split(delimiter).filter(Boolean),
+    join(home, '.blood', 'bin'),
+    ...(process.platform === 'win32' && localAppData ? [join(localAppData, 'Programs', 'Blood', 'bin')] : []),
+  ]
   return dirs.map(d => join(d, exe)).find(runnable)
 }
 

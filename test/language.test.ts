@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs'
 // @ts-ignore plain JavaScript module
 import { init, format, formatRanges, lineChanges } from '../src/formatter.mjs'
 // @ts-ignore plain JavaScript module
-import { findName, findSymbols } from '../src/symbols.mjs'
+import { findCalls, findName, findSymbols, postfixTarget, selectionRanges } from '../src/symbols.mjs'
 import { firstLine, readLints, unusedLocal } from '../src/lints'
-import { arrange, complete, readNames } from '../src/names'
+import { arrange, complete, postfixItems, readCallers, readNames } from '../src/names'
 
 beforeAll(() => init('dist/web-tree-sitter.wasm', 'dist/tree-sitter-blood.wasm'))
 
@@ -83,4 +83,94 @@ test('problem matchers read what the compiler prints', () => {
   expect(errors.exec("[check] rejected type_mismatch: found `?0`; annotate it (hello.main) at hello/main.blood:21:14 (expr 2)")!.slice(1)).toEqual(['type_mismatch', 'found `?0`; annotate it (hello.main)', 'hello/main.blood', '21', '14'])
   expect(errors.exec('[load] rejected old_syntax: `let mut` was removed (hello/main.blood) at hello/main.blood:11:9')!.slice(3)).toEqual(['hello/main.blood', '11', '9'])
   expect(lints.exec('hello/main.blood:14:5: warning lint[unused_local] (hello.loopy): local binding `unused` is never read | fix: x')!.slice(1, 6)).toEqual(['hello/main.blood', '14', '5', 'warning', 'unused_local'])
+})
+
+test('smart selection expands through AST nodes without duplicate spans', () => {
+  const src = 'namespace demo\npub fn main() {\n    let y = a.b(x) + 1\n}\n'
+  const [spans] = selectionRanges(src, [{ line: 2, character: 16 }])
+  const slice = (s: any) => {
+    const lines = src.split('\n')
+    if (s.start.line === s.end.line) return lines[s.start.line].slice(s.start.character, s.end.character)
+    return lines.slice(s.start.line, s.end.line + 1).join('\n')
+  }
+  const texts = spans.map(slice)
+  expect(texts[0]).toBe('x')
+  expect(texts).toContain('a.b(x)')
+  expect(texts).toContain('a.b(x) + 1')
+  expect(texts).toContain('let y = a.b(x) + 1')
+  expect(texts.at(-1)).toBe(src)
+  // Every consecutive span must strictly grow.
+  for (let i = 1; i < spans.length; i++) {
+    expect(spans[i]).not.toEqual(spans[i - 1])
+  }
+})
+
+test('postfix completion finds the preceding expression and ignores comments, strings and leading dots', () => {
+  const src = [
+    'namespace demo',
+    'pub fn main() {',
+    '    foo(1, 2).if',
+    '    let y = a.b.ma',
+    '    items[0].',
+    '    // comment x.',
+    '    let s = "hello x."',
+    '    let t = "${x.no}"',
+    '    let v = .Some(1)',
+    '    let r = 1..',
+    '}',
+  ].join('\n')
+  const t1 = postfixTarget(src, 2, 16)
+  expect(t1).toMatchObject({ expr: 'foo(1, 2)', prefix: 'if', standalone: true })
+  expect(postfixItems(t1!.expr, t1!.prefix, t1!.standalone)).toEqual([
+    { label: 'if', detail: 'if foo(1, 2) { ... }', snippet: 'if foo(1, 2) {\n\t$0\n}' },
+  ])
+  const t2 = postfixTarget(src, 3, 18)
+  expect(t2).toMatchObject({ expr: 'a.b', prefix: 'ma', standalone: false })
+  expect(postfixItems(t2!.expr, '', t2!.standalone).map(i => i.label)).not.toContain('let')
+  expect(postfixItems(t2!.expr, '', t2!.standalone).map(i => i.label)).not.toContain('return')
+  expect(postfixItems(t2!.expr, 'ma', t2!.standalone).map(i => i.label)).toEqual(['match'])
+  const t3 = postfixTarget(src, 4, 13)
+  expect(t3).toMatchObject({ expr: 'items[0]', prefix: '', standalone: true })
+  expect(postfixItems(t3!.expr, '', t3!.standalone).map(i => i.label)).toContain('let')
+  expect(postfixTarget(src, 5, 17)).toBeNull()
+  expect(postfixTarget(src, 6, 21)).toBeNull()
+  expect(postfixTarget(src, 7, 19)).toMatchObject({ expr: 'x', prefix: 'no', standalone: false })
+  expect(postfixTarget(src, 8, 13)).toBeNull()
+  expect(postfixTarget(src, 9, 15)).toBeNull()
+  // Escapes $ and } inside snippet bodies, and picks $x vs ${expr} for dbg.
+  expect(postfixItems('x', 'dbg', false)[0].snippet).toBe('dbg("\\$x")$0')
+  expect(postfixItems('a + b', 'dbg', false)[0].snippet).toBe('dbg("\\${a + b}")$0')
+  expect(postfixItems('"$x"', 'ok', false)[0].snippet).toBe('.Ok("\\$x")$0')
+})
+
+test('call sites inside a function range are extracted for outgoing call hierarchy', () => {
+  const src = 'namespace demo\npub fn greet() -> str { "hi" }\npub fn main() {\n    std.sys.Stdio.write_out(greet())?\n}\n'
+  expect(findCalls(src, 2, 4)).toEqual([
+    { callee: 'std.sys.Stdio.write_out', word: 'write_out', at: { line: 3, start: 18, end: 27 } },
+    { callee: 'greet', word: 'greet', at: { line: 3, start: 28, end: 33 } },
+  ])
+})
+
+test('readCallers handles both single-symbol and batched multi-symbol compiler output', () => {
+  const single = readCallers(JSON.stringify({ target: 'demo.greet', callers: [{ name: 'demo.main', file: 'main.blood', line: 7 }] }))
+  expect(single?.get('demo.greet')).toHaveLength(1)
+  const batch = readCallers(JSON.stringify({
+    ok: true,
+    items: [
+      { target: 'demo.greet', callers: [{ name: 'demo.main', file: 'main.blood', line: 7 }, { name: 'demo.t', file: 'main.blood', line: 11 }] },
+      { target: 'demo.main', callers: [] },
+    ],
+  }))
+  expect(batch?.get('demo.greet')).toHaveLength(2)
+  expect(batch?.get('demo.main')).toEqual([])
+  expect(readCallers('not json')).toBeUndefined()
+})
+
+test('package.json contributes breakpoints, debug, compiler update and referencesLens', () => {
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
+  expect(pkg.contributes.breakpoints).toEqual([{ language: 'blood' }])
+  expect(pkg.contributes.configuration.properties['bloodier.referencesLens'].default).toBe(true)
+  const cmds = pkg.contributes.commands.map((c: any) => c.command)
+  expect(cmds).toContain('bloodier.debug')
+  expect(cmds).toContain('bloodier.updateCompiler')
 })

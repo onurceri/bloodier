@@ -17,13 +17,14 @@ It also runs your tests from the editor and shows each failure on the line that 
 | | Needs the `blood` compiler |
 |---|:---:|
 | **Formatting** for a file, a selection or only the lines you changed | |
-| **Syntax highlighting**, snippets, bracket matching | |
+| **Syntax highlighting**, snippets, bracket matching, **smart selection** | |
+| **Postfix completion** (`value.if`, `value.match`, `value.let`, `value.dbg`, …) | |
 | **Errors as you type**, hover, go to definition, outline | ✓ |
 | **Completion** for your project, `std` and keywords, with signatures and docs | ✓ |
-| **Find All References** across the project | ✓ |
+| **Find All References**, **Call Hierarchy** and reference count CodeLens | ✓ |
 | **Lints** when you open or save a file, with quick fixes | ✓ |
 | **Test Explorer**: run tests from the editor, see failures on their line | ✓ |
-| **Run, Test, Check, Build and Lint** from the Command Palette or as tasks | ✓ |
+| **Run, Debug (CodeLLDB), Test, Check, Build, Lint and Compiler Update** | ✓ |
 
 ## Install
 
@@ -38,7 +39,8 @@ It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/ite
 ## Use
 
 - **Format a file:** run **Format Document** (`Shift+Option+F` on macOS, `Shift+Alt+F` on Windows).
-- **Run something:** click **Run** above `main`, or open the Command Palette and type `Blood:`. The play button in the editor title runs the project.
+- **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files.
+- **Install or update Blood:** run **Blood: Install / Update Compiler** to download the latest release, verify its SHA-256 checksum, and install it to `~/.blood`.
 - **Build:** **Run Build Task** (`Cmd+Shift+B` or `Ctrl+Shift+B`) offers Check and Build. Errors in files you don't have open are listed in the Problems view too.
 - **Fix a lint:** put the cursor on it and open the quick fixes, or run **Blood: Fix Lints in File**. This saves the file first.
 - **Run a test:** click the play icon next to it, or open the **Testing** view to run a file or the whole project.
@@ -80,10 +82,11 @@ Commit your work before formatting a whole project, so the changes are easy to r
 | Setting | Default | What it does |
 |---|---|---|
 | `bloodier.printWidth` | `100` | Line width the formatter tries to stay within |
-| `bloodier.compilerPath` | empty | Path to `blood`. When empty, Bloodier looks on your PATH, then in `~/.blood/bin` |
+| `bloodier.compilerPath` | empty | Path to `blood`. When empty, Bloodier looks on your PATH, in `~/.blood/bin`, and on Windows in `%LOCALAPPDATA%\Programs\Blood\bin` |
 | `bloodier.languageServer` | `auto` | `on`, `off`, or `auto`, which steps aside if the official Blood extension brings its own language support |
 | `bloodier.lintOnSave` | `true` | Show what `blood lint` finds in a file when you open or save it |
-| `bloodier.runLens` | `true` | Show **Run** above `main` |
+| `bloodier.runLens` | `true` | Show **Run** and **Debug** above `main` |
+| `bloodier.referencesLens` | `true` | Show reference counts above top-level declarations |
 
 The compiler only starts in [trusted workspaces](https://code.visualstudio.com/docs/editor/workspace-trust). Formatting and highlighting work everywhere.
 
@@ -102,10 +105,10 @@ It exits with 2 if a file could not be formatted safely.
 ## Known limits
 
 - A few files with unusual syntax are left unchanged.
-- Completion does not know the type of a value, so it offers nothing special after `value.`. Your project's names update when you save.
+- Completion does not know the type of a value, so after `value.` it offers postfix templates (`if`, `match`, `let`, `dbg`, …) rather than type members. Your project's names update when you save.
 - Find All References reads the saved project, and works for functions, types and constants, not for local variables. The compiler reports which functions use a name; Bloodier then looks for the name inside them, so a method with the same name on another type can appear too.
 - Lints need a project without errors. If linting a file takes over 30 seconds, it stops until the window reloads.
-- Test results arrive when the whole run ends, not one by one. There is no debugging or coverage.
+- Test results arrive when the whole run ends, not one by one. Program debugging uses CodeLLDB (`--dev --symbols`); there is no test debugging or coverage yet.
 - Tested on macOS only. Blood 0.0.19 has no Windows or Intel Mac build, so the compiler features don't work there.
 
 Found code that formats badly? [Open an issue](https://github.com/onurceri/bloodier/issues) with the code before and after.

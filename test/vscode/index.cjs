@@ -101,7 +101,40 @@ exports.run = async () => {
       assert.deepEqual(got.map(l => path.basename(l.uri.fsPath) + ':' + l.range.start.line).sort(), want)
     }
   })
+  await step('smart selection expands through AST nodes', async () => {
+    const [sel] = await vscode.commands.executeCommand('vscode.executeSelectionRangeProvider', uri, [new vscode.Position(9, 24)])
+    const chain = []
+    for (let s = sel; s; s = s.parent) chain.push(doc.getText(s.range))
+    assert.equal(chain[0], 'add')
+    assert.ok(chain.includes('add(1, 2)'))
+    assert.ok(chain.some(t => t.startsWith('let p = Point')))
+  })
+  await step('call hierarchy shows incoming and outgoing calls', async () => {
+    const [addItem] = await vscode.commands.executeCommand('vscode.prepareCallHierarchy', uri, new vscode.Position(3, 8))
+    assert.equal(addItem.name, 'add')
+    const incoming = await vscode.commands.executeCommand('vscode.provideIncomingCalls', addItem)
+    assert.deepEqual(incoming.map(c => c.from.name).sort(), ['main', 'twice'])
+    const [mainItem] = await vscode.commands.executeCommand('vscode.prepareCallHierarchy', uri, new vscode.Position(7, 8))
+    const outgoing = await vscode.commands.executeCommand('vscode.provideOutgoingCalls', mainItem)
+    assert.ok(outgoing.some(c => c.to.name === 'add'))
+  })
+  await step('references CodeLens shows counts and Debug lens appears above main', async () => {
+    const lenses = await until('ref lenses', async () => {
+      const l = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri, 20)
+      return l.some(x => x.command?.command === 'bloodier.showReferences') && l
+    })
+    const addLens = lenses.find(x => x.command?.command === 'bloodier.showReferences' && x.range.start.line === 3)
+    assert.equal(addLens?.command?.title, '2 references')
+    assert.ok(lenses.some(x => x.command?.command === 'bloodier.debugMain'))
+  })
   const labels = async (at, trigger, resolve) => (await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, at, trigger, resolve)).items
+  await step('postfix completion works after an expression dot', async () => {
+    await view.edit(e => e.insert(new vscode.Position(11, 0), '    left.\n'))
+    const items = await until('postfix items', async () => { const i = await labels(new vscode.Position(11, 9), '.'); return i.some(x => x.label === 'if') && i })
+    for (const n of ['if', 'match', 'let', 'return', 'dbg']) assert.ok(items.some(x => x.label === n), n)
+    await set(MAIN)
+    await doc.save()
+  })
   await step('completion knows the project and std, with documentation', async () => {
     await view.edit(e => e.insert(new vscode.Position(11, 0), '    std.json.\n'))
     const items = await until('std names', async () => { const i = await labels(new vscode.Position(11, 13), '.'); return i.some(x => x.label === 'encode') && i })
@@ -131,7 +164,8 @@ exports.run = async () => {
   fs.rmSync(mathUri.fsPath)
   await step('Run above main runs it', async () => {
     await set('namespace hello\npub fn main() {}\n')
-    const [lens] = await until('lenses', async () => { const l = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri, 5); return l.length === 2 && l })
+    const lenses = await until('lenses', async () => { const l = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri, 5); return l.some(x => x.command?.command === 'bloodier.runMain') && l })
+    const lens = lenses.find(x => x.command?.command === 'bloodier.runMain')
     const done = new Promise(r => vscode.tasks.onDidEndTaskProcess(e => e.execution.task.name === 'blood run' && r(e.exitCode)))
     await vscode.commands.executeCommand(lens.command.command, ...lens.command.arguments)
     assert.equal(await done, 0)
