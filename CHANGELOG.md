@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- Smart Selection (`SelectionRangeProvider`) expands through Blood AST nodes without needing the compiler.
+- Postfix completion (`value.if`, `value.match`, `value.let`, `value.return`, `value.dbg`, `value.try`, `value.not`, `value.some`, `value.ok`, `value.err`) works after any expression dot.
+- Call Hierarchy (Incoming and Outgoing Calls) and reference count CodeLens (`bloodier.referencesLens`) above top-level declarations.
+- Breakpoints in `.blood` files, **Blood: Debug**, and **Debug** CodeLens above `main` using CodeLLDB (`blood build --dev --symbols`).
+- **Blood: Install / Update Compiler** downloads the latest Blood release, verifies its SHA-256 checksum, and installs it to `~/.blood`.
+- Compiler auto-detection now also checks `%LOCALAPPDATA%\Programs\Blood\bin` on Windows.
+
 ## 0.3.0
 
 - Completion for your project, `std` and keywords, with signatures and documentation.
