@@ -6,7 +6,9 @@ export type Finding = {
   message: string
   suggestion: string
   fixable: boolean
-  /** Where it is: a path relative to the project and offsets in UTF-8 bytes. Missing when it is about the whole symbol. */
+  /** It is about the whole symbol, not one place in it. */
+  whole: boolean
+  /** Where it is: a path relative to the project and offsets in UTF-8 bytes. Blood before 0.0.25 leaves it out for a whole symbol. */
   at?: { path: string; from: number; to: number }
 }
 
@@ -17,7 +19,7 @@ export function readLints(text: string): Finding[] | undefined {
   if (!Array.isArray(json?.findings)) return undefined
   return json.findings.map((f: any): Finding => ({
     rule: String(f.rule), symbol: String(f.def_name), warning: f.severity === 'warning', message: String(f.message),
-    suggestion: f.suggestion ?? '', fixable: f.fixable === true,
+    suggestion: f.suggestion ?? '', fixable: f.fixable === true, whole: !f.span?.file || f.site?.kind === 'whole',
     at: f.span?.file ? { path: f.span.file, from: f.span.byte_lo, to: f.span.byte_hi } : undefined,
   }))
 }

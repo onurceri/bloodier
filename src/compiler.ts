@@ -27,6 +27,16 @@ export function projectRoot(file: string, stop: string): string | undefined {
   }
 }
 
+/** The furthest folder up to `stop` with a manifest, such as the workspace around a package. */
+export function outermostRoot(root: string, stop: string): string {
+  while (root !== stop) {
+    const up = projectRoot(root, stop)
+    if (!up) break
+    root = up
+  }
+  return root
+}
+
 /** A file the compiler named: its paths are relative to the package or to a workspace around it, up to `stop`. */
 export function locate(path: string, root: string, stop: string): string | undefined {
   for (let dir = root; ; dir = dirname(dir)) {
@@ -48,4 +58,21 @@ export function capture(command: string, args: string[], cwd: string, signal?: A
     child.on('error', e => { signal?.removeEventListener('abort', stop); fail(e) })
     child.on('close', () => { signal?.removeEventListener('abort', stop); done({ out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() }) })
   })
+}
+
+/** Splits what someone typed into arguments, like a shell: quotes group, a backslash keeps the next character. Undefined when a quote is left open. */
+export function splitArguments(text: string): string[] | undefined {
+  const out: string[] = []
+  let word: string | undefined, quote = ''
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '\\' && quote !== "'" && i + 1 < text.length && (!quote || '"\\'.includes(text[i + 1]))) word = (word ?? '') + text[++i]
+    else if (quote) { if (c === quote) quote = ''; else word += c }
+    else if (c === '"' || c === "'") { quote = c; word ??= '' }
+    else if (/\s/.test(c)) { if (word != null) out.push(word); word = undefined }
+    else word = (word ?? '') + c
+  }
+  if (quote) return undefined
+  if (word != null) out.push(word)
+  return out
 }

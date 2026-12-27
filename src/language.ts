@@ -61,21 +61,23 @@ export function registerLints(options: Options): vscode.Disposable {
     let symbols: FoundSymbol[] | undefined
     const result: vscode.Diagnostic[] = []
     for (const f of found) {
+      if (f.at && find(f.at.path, root)?.fsPath !== doc.uri.fsPath) continue
       let at: vscode.Range | undefined
-      if (f.at) {
-        if (find(f.at.path, root)?.fsPath !== doc.uri.fsPath) continue
-        const [from, to] = firstLine(text, f.at.from, f.at.to)
-        at = new vscode.Range(doc.positionAt(from), doc.positionAt(to))
-      } else {
+      // A finding about a whole symbol goes on its name.
+      if (f.whole) {
         symbols ??= await engine.symbols(text)
         const s = symbols.find(s => s.name === f.symbol)
         at = s && range(s.at)
+      }
+      if (!at && f.at) {
+        const [from, to] = firstLine(text, f.at.from, f.at.to)
+        at = new vscode.Range(doc.positionAt(from), doc.positionAt(to))
       }
       if (!at) continue
       const d = new vscode.Diagnostic(at, f.suggestion ? `${f.message}\n${f.suggestion}` : f.message, f.warning ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Information)
       d.source = 'blood lint'
       d.code = f.rule
-      if (/^unused_/.test(f.rule) && f.at) d.tags = [vscode.DiagnosticTag.Unnecessary]
+      if (/^unused_/.test(f.rule) && !f.whole) d.tags = [vscode.DiagnosticTag.Unnecessary]
       findings.set(d, f)
       result.push(d)
     }
@@ -441,6 +443,8 @@ export function registerCompletion(options: Options): vscode.Disposable {
 }
 
 // ---- Run above main ------------------------------------------------------
+export const isMain = (s: FoundSymbol) => s.kind === 'fn' && /(^|\.)main$/.test(s.name)
+
 export function registerRunLens({ engine }: Options): vscode.Disposable {
   const changed = new vscode.EventEmitter<void>()
   return vscode.Disposable.from(
@@ -451,9 +455,10 @@ export function registerRunLens({ engine }: Options): vscode.Disposable {
       onDidChangeCodeLenses: changed.event,
       async provideCodeLenses(doc) {
         if (!vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('bloodier').get('runLens', true)) return []
-        return (await engine.symbols(doc.getText())).filter(s => s.kind === 'fn' && /(^|\.)main$/.test(s.name)).flatMap(s => [
+        return (await engine.symbols(doc.getText())).filter(isMain).flatMap(s => [
           new vscode.CodeLens(range(s.at), { title: '$(play) Run', command: 'bloodier.runMain', arguments: [doc.uri, s.name] }),
           new vscode.CodeLens(range(s.at), { title: 'Run (Release)', command: 'bloodier.runMain', arguments: [doc.uri, s.name, true] }),
+          new vscode.CodeLens(range(s.at), { title: 'Run with Arguments…', command: 'bloodier.runWithArguments', arguments: [doc.uri, s.name] }),
           new vscode.CodeLens(range(s.at), { title: '$(debug-alt) Debug', command: 'bloodier.debugMain', arguments: [doc.uri, s.name] }),
         ])
       },

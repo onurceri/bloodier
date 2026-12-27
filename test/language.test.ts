@@ -47,7 +47,10 @@ test('lints are read, placed by byte and offered a rename only when it is enough
   const from = Buffer.from(text.slice(0, text.indexOf('let unused'))).length, to = Buffer.from(text).length - 2
   const finding = { rule: 'unused_local', severity: 'warning', def_name: 'a.f', message: 'local binding `unused` is never read', suggestion: 's', fixable: false, span: { file: 'a.blood', byte_lo: from, byte_hi: to } }
   const [f, whole] = readLints(JSON.stringify({ findings: [finding, { ...finding, span: undefined, severity: 'advice', fixable: true }] }))!
-  expect(whole).toMatchObject({ at: undefined, fixable: true, warning: false })
+  expect(whole).toMatchObject({ at: undefined, whole: true, fixable: true, warning: false })
+  expect(f.whole).toBe(false)
+  // Since 0.0.25 a finding about a whole symbol has a range too.
+  expect(readLints(JSON.stringify({ schema_version: 1, findings: [{ ...finding, site: { kind: 'whole' } }] }))![0]).toMatchObject({ whole: true, at: { from, to } })
   expect(text.slice(...firstLine(text, from, to))).toBe('let unused: u64 = 3')
   expect(unusedLocal(f, text)).toBe(text.indexOf('unused'))
   const assigned = text.replace('    é\n', '    unused = 4\n')

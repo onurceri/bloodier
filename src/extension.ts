@@ -3,10 +3,10 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as vscode from 'vscode'
 import { LanguageClient } from 'vscode-languageclient/node'
-import { capture, findCompiler, projectRoot } from './compiler'
+import { capture, findCompiler, projectRoot, splitArguments } from './compiler'
 import { Engine, type Lines } from './engine'
 import { compareVersions, fetchLatestRelease, installRelease, parseVersion, platformAsset } from './installer'
-import { registerCallHierarchy, registerCompletion, registerLints, registerReferences, registerReferencesLens, registerRunLens, registerSelectionRanges } from './language'
+import { isMain, registerCallHierarchy, registerCompletion, registerLints, registerReferences, registerReferencesLens, registerRunLens, registerSelectionRanges } from './language'
 import { registerTests } from './testing'
 
 const OFFICIAL = 'anomalyco.blood'
@@ -142,11 +142,33 @@ async function runVerb(verb: string) {
   await runInTerminal([verb], cwd)
 }
 
-async function runMain(uri: vscode.Uri, name: string, release = false) {
+/** Runs one `main`; `args` go to the program itself. */
+async function runMain(uri: vscode.Uri, name: string, release = false, args: string[] = []) {
   const doc = await vscode.workspace.openTextDocument(uri)
   if (doc.isDirty && !(await doc.save())) return
   const root = projectRoot(uri.fsPath, vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath ?? '')
-  await runInTerminal(['run', ...(release ? ['--release'] : []), root ? name : uri.fsPath], root ?? dirname(uri.fsPath))
+  await runInTerminal(['run', ...(release ? ['--release'] : []), root ? name : uri.fsPath, ...(args.length ? ['--', ...args] : [])], root ?? dirname(uri.fsPath))
+}
+
+/** Asks for the arguments, starting from the last ones used for this `main`. A key binding can pass them as `typed` instead. */
+async function runWithArguments(memory: vscode.Memento, engine: Engine, uri?: vscode.Uri, name?: string, typed?: string) {
+  if (!uri || !name) {
+    const doc = vscode.window.activeTextEditor?.document
+    const main = doc?.languageId === 'blood' && doc.uri.scheme === 'file' ? (await engine.symbols(doc.getText())).find(isMain) : undefined
+    if (!doc || !main) { void vscode.window.showInformationMessage('Open the .blood file that has the main function first.'); return }
+    uri = doc.uri
+    name = main.name
+  }
+  const key = `arguments:${uri}#${name}`
+  const text = typed ?? await vscode.window.showInputBox({
+    title: `Run ${name}`, prompt: 'Arguments for the program. Use quotes around spaces.', placeHolder: 'check --json',
+    value: memory.get(key, ''), ignoreFocusOut: true,
+    validateInput: t => splitArguments(t) ? undefined : 'A quote is not closed.',
+  })
+  const args = text == null ? undefined : splitArguments(text)
+  if (!args) return
+  await memory.update(key, text)
+  await runMain(uri, name, false, args)
 }
 
 async function debugMain(uri?: vscode.Uri, name?: string) {
@@ -274,6 +296,7 @@ export async function activate(context: vscode.ExtensionContext) {
     registerSelectionRanges(options), registerCompletion(options), registerRunLens(options),
     vscode.tasks.registerTaskProvider('blood', taskProvider),
     vscode.commands.registerCommand('bloodier.runMain', runMain),
+    vscode.commands.registerCommand('bloodier.runWithArguments', (uri?: vscode.Uri, name?: string, typed?: string) => runWithArguments(context.workspaceState, engine, uri, name, typed)),
     vscode.commands.registerCommand('bloodier.debugMain', debugMain),
     vscode.commands.registerCommand('bloodier.debug', () => debugMain()),
     vscode.commands.registerCommand('bloodier.updateCompiler', updateCompiler),

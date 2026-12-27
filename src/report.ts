@@ -29,6 +29,23 @@ function variables(frames: any[]): string {
   return locals.length ? `\n\nValues:\n${locals.join('\n')}` : ''
 }
 
+export type Listing = { names: string[]; /** Why no test could be listed, or why some may be missing. */ problems: string[] }
+
+/** Reads what `blood --json test --list` prints; undefined when it is something else. */
+export function readListing(text: string): Listing | undefined {
+  let json: any
+  try { json = JSON.parse(text) } catch { return undefined }
+  if (!Array.isArray(json?.choices)) return undefined
+  const names: string[] = json.choices.map((c: any) => String(c.name))
+  // A listed test that does not compile says so again when it runs.
+  const problems = (json.refusals ?? []).filter((r: any) => r.why !== 'no matching tests' && !names.includes(r.name)).map((r: any) => String(r.why))
+  return { names, problems }
+}
+
+/** The function around a line, from the file's symbols. */
+export const functionAt = <T extends { kind: string; line: number; endLine: number }>(symbols: T[], line: number) =>
+  symbols.find(s => s.kind === 'fn' && s.line <= line && line <= s.endLine)
+
 /** Returns undefined when the text is not a test report. */
 export function readReport(text: string): Report | undefined {
   let json: any

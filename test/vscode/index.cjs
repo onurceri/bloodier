@@ -82,7 +82,7 @@ exports.run = async () => {
 
   async function language() {
   // Lints, references and completion need a project that compiles.
-  const MAIN = 'namespace hello\n\n/// Adds.\npub fn add(a: u64, b: u64) -> u64 { a + b }\n\npub struct Point { x: u64 }\n\npub fn main() {\n    let left: u64 = 3\n    let p = Point { x: add(1, 2) }\n    assert "${add(p.x, 1)}" == "4"\n}\n'
+  const MAIN = 'namespace hello\n\n/// Adds.\npub fn add(a: u64, b: u64) -> u64 { a + b }\n\npub struct Point { x: u64 }\n\npub fn main() {\n    let left: u64 = 3\n    let p = Point { x: add(1, 2) }\n    assert "${add(p.x, 1)}" == "4"\n    assert p.x.clone() == 3\n}\n'
   await set(MAIN)
   await doc.save()
   const mathUri = vscode.Uri.file(path.join(process.env.BLOODIER_PROJECT, 'hello/use.blood'))
@@ -90,8 +90,8 @@ exports.run = async () => {
   const lints = () => vscode.languages.getDiagnostics(uri).filter(d => d.source === 'blood lint')
   await step('lints appear after saving', async () => {
     await doc.save()
-    await until('two lints', () => lints().length === 2)
-    assert.deepEqual(lints().map(d => [d.code, d.range.start.line, doc.getText(d.range)]).sort(), [['unmarked_copy', 5, 'Point'], ['unused_local', 8, 'let left: u64 = 3']])
+    await until('three lints', () => lints().length === 3)
+    assert.deepEqual(lints().map(d => [d.code, d.range.start.line, doc.getText(d.range)]).sort(), [['redundant_self_copy', 11, 'p.x.clone()'], ['unmarked_copy', 5, 'Point'], ['unused_local', 8, 'let left: u64 = 3']])
   })
   await step('find all references: declaration, interpolation and other files, also from a use', async () => {
     await new Promise(r => setTimeout(r, 1000))
@@ -148,18 +148,18 @@ exports.run = async () => {
     await doc.save()
   })
   await step('quick fixes: mark as unused, and the compiler\'s own fix', async () => {
-    await until('two lints', () => lints().length === 2)
+    await until('three lints', () => lints().length === 3)
     const actions = line => vscode.commands.executeCommand('vscode.executeCodeActionProvider', uri, new vscode.Range(line, 5, line, 8), vscode.CodeActionKind.QuickFix.value)
     const mark = (await actions(8)).find(a => /unused/.test(a.title))
     await vscode.workspace.applyEdit(mark.edit)
     assert.match(doc.lineAt(8).text, /let _left: u64/)
     await doc.save()
-    await until('one lint', () => lints().length === 1)
-    const at = lints()[0].range
+    await until('two lints', () => lints().length === 2)
+    const at = lints().find(d => d.code === 'redundant_self_copy').range
     const fix = (await vscode.commands.executeCommand('vscode.executeCodeActionProvider', uri, at, vscode.CodeActionKind.QuickFix.value)).find(a => /Apply/.test(a.title))
     await vscode.commands.executeCommand(fix.command.command, ...fix.command.arguments)
-    await until('the fixed file', () => /@derive\(Copy\)/.test(doc.getText()))
-    await until('no lints', () => lints().length === 0)
+    await until('the fixed file', () => /assert p\.x == 3/.test(doc.getText()))
+    await until('one lint', () => lints().length === 1)
   })
   fs.rmSync(mathUri.fsPath)
   await step('Run above main runs it', async () => {
@@ -169,6 +169,20 @@ exports.run = async () => {
     const done = new Promise(r => vscode.tasks.onDidEndTaskProcess(e => e.execution.task.name === 'blood run' && r(e.exitCode)))
     await vscode.commands.executeCommand(lens.command.command, ...lens.command.arguments)
     assert.equal(await done, 0)
+  })
+  await step('Run with Arguments passes them on and remembers them', async () => {
+    await set('namespace hello\npub fn main() -> u8 needs { std.sys.Env } {\n    let a = std.os.args()\n    if a.len() == 2 && a[0] == "x y" && a[1] == "--json" { 7 } else { 99 }\n}\n')
+    const runs = []
+    const sub = vscode.tasks.onDidEndTaskProcess(e => runs.push([e.execution.task.execution.args, e.exitCode]))
+    await vscode.commands.executeCommand('bloodier.runWithArguments', uri, 'hello.main', '"x y" --json')
+    await until('the first run', () => runs.length === 1)
+    const asked = vscode.commands.executeCommand('bloodier.runWithArguments') // the box starts with the last arguments
+    await new Promise(r => setTimeout(r, 1000))
+    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem')
+    await asked
+    await until('the second run', () => runs.length === 2)
+    sub.dispose()
+    assert.equal(JSON.stringify(runs), JSON.stringify(Array(2).fill([['run', 'hello.main', '--', 'x y', '--json'], 7])))
   })
   await step('tasks are offered, and an error in a closed file reaches Problems', async () => {
     const tasks = await vscode.tasks.fetchTasks({ type: 'blood' })
@@ -220,6 +234,18 @@ exports.run = async () => {
     const e = await ended
     assert.equal(e.execution.task.execution.args[1], '--replay')
     assert.equal(e.exitCode, 1)
+  })
+  await step('Run Tests That Reach This Function runs the tests that call it, also through another', async () => {
+    const at = name => path.join(process.env.BLOODIER_PROJECT, 'hello', name)
+    fs.writeFileSync(at('reach.blood'), 'namespace hello.reach\n\npub fn low() -> u64 { 1 }\npub fn high() -> u64 { low() }\npub fn lonely() -> u64 { 2 }\n')
+    fs.writeFileSync(at('reach_tests.blood'), 'namespace hello.reach\n\ntest "through high" { assert high() == 1 }\ntest "not reaching" { assert lonely() == 2 }\n')
+    await new Promise(r => setTimeout(r, 1500))
+    const source = await vscode.window.showTextDocument(vscode.Uri.file(at('reach.blood')))
+    source.selection = new vscode.Selection(2, 8, 2, 8)
+    const got = await runAll('bloodier.testReaching')
+    assert.deepEqual(got.map(t => [t.label, STATE[t.taskStates[0].state]]), [['through high', 'passed']])
+    for (const name of ['reach.blood', 'reach_tests.blood']) fs.rmSync(at(name))
+    await new Promise(r => setTimeout(r, 1500))
   })
   const tests = await vscode.workspace.openTextDocument(path.join(process.env.BLOODIER_PROJECT, 'hello/math_tests.blood'))
   const testEditor = await vscode.window.showTextDocument(tests)

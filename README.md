@@ -10,7 +10,7 @@ It also runs your tests from the editor and shows each failure on the line that 
 
 ![The Test Explorer with passing tests and one failure shown next to its assert](images/test-explorer.png)
 
-> Bloodier is a community project, not made or endorsed by the Blood team. Blood is pre-alpha and changes often. This version was tested with Blood 0.0.19.
+> Bloodier is a community project, not made or endorsed by the Blood team. Blood is pre-alpha and changes often. This version was tested with Blood 0.0.19 and 0.0.25.
 
 ## Features
 
@@ -24,6 +24,7 @@ It also runs your tests from the editor and shows each failure on the line that 
 | **Find All References**, **Call Hierarchy** and reference count CodeLens | ✓ |
 | **Lints** when you open or save a file, with quick fixes | ✓ |
 | **Test Explorer**: run tests from the editor, see failures on their line | ✓ |
+| **Run Tests That Reach This Function**: only the tests that call it | ✓ |
 | **Run, Debug (CodeLLDB), Test, Check, Build, Lint and Compiler Update** | ✓ |
 
 ## Install
@@ -40,10 +41,12 @@ It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/ite
 
 - **Format a file:** run **Format Document** (`Shift+Option+F` on macOS, `Shift+Alt+F` on Windows).
 - **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files.
+- **Run with arguments:** click **Run with Arguments…** above `main` and type them as in a terminal, such as `check --json`. The last ones are remembered.
 - **Install or update Blood:** run **Blood: Install / Update Compiler** to download the latest release, verify its SHA-256 checksum, and install it to `~/.blood`.
 - **Build:** **Run Build Task** (`Cmd+Shift+B` or `Ctrl+Shift+B`) offers Check and Build. Errors in files you don't have open are listed in the Problems view too.
 - **Fix a lint:** put the cursor on it and open the quick fixes, or run **Blood: Fix Lints in File**. This saves the file first.
 - **Run a test:** click the play icon next to it, or open the **Testing** view to run a file or the whole project.
+- **Test one function:** put the cursor in it, right-click and choose **Run Tests That Reach This Function**. It runs the tests that call it, directly or through other functions. This saves the file first.
 
 ### Tests
 
@@ -69,11 +72,15 @@ To format only the lines you changed, also add `"editor.formatOnSaveMode": "modi
 
 Bloodier reads its own output back before touching your file. The code structure and comments must be the same, and line breaks may only change where Blood ignores them. If anything differs, or the file has a syntax error, your file stays as it was. The **Bloodier** output channel says why.
 
-We tested this on the Blood repository at v0.0.19:
+We tested this on the Blood repository:
 
-- 5,750 of 5,764 files were formatted. The other 14 were left unchanged.
-- Formatting a second time changed nothing.
-- The compiler loaded the formatted code without errors, and the 1,980 tests we ran on it, from 12 parts of the repository, passed.
+| | v0.0.19 | v0.0.25 |
+|---|---:|---:|
+| Files formatted | 5,752 of 5,764 | 6,228 of 6,248 |
+| Left unchanged | 12 | 20 |
+| Tests run on the formatted code, from 12 packages, all passed | 2,124 | 2,140 |
+
+Formatting a second time changed nothing, and the compiler of the same version checked the formatted repository without errors.
 
 Commit your work before formatting a whole project, so the changes are easy to review.
 
@@ -109,7 +116,8 @@ It exits with 2 if a file could not be formatted safely.
 - Find All References reads the saved project, and works for functions, types and constants, not for local variables. The compiler reports which functions use a name; Bloodier then looks for the name inside them, so a method with the same name on another type can appear too.
 - Lints need a project without errors. If linting a file takes over 30 seconds, it stops until the window reloads.
 - Test results arrive when the whole run ends, not one by one. Program debugging uses CodeLLDB (`--dev --symbols`); there is no test debugging or coverage yet.
-- Tested on macOS only. Blood 0.0.19 has no Windows or Intel Mac build, so the compiler features don't work there.
+- **Run Tests That Reach This Function** does not work on a method inside an `impl` block, because the compiler cannot name it.
+- Tested on macOS only. Blood has an experimental Windows x86-64 build since 0.0.21, which Bloodier has not been tried with. There is no Intel Mac build, so the compiler features don't work there.
 
 Found code that formats badly? [Open an issue](https://github.com/onurceri/bloodier/issues) with the code before and after.
 
