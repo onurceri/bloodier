@@ -161,6 +161,11 @@
         "command": "bloodier.runWithArguments",
         "title": "Run with Arguments…",
         "category": "Blood"
+      },
+      {
+        "command": "bloodier.testReaching",
+        "title": "Run Tests That Reach This Function",
+        "category": "Blood"
       }
     ],
     "menus": {
@@ -168,6 +173,13 @@
         {
           "command": "bloodier.run",
           "when": "resourceLangId == blood && isWorkspaceTrusted"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "bloodier.testReaching",
+          "group": "2_bloodier",
+          "when": "resourceLangId == blood && resourceScheme == file && isWorkspaceTrusted"
         }
       ],
       "testing/item/context": [
@@ -189,6 +201,10 @@
         {
           "command": "bloodier.runWithArguments",
           "when": "resourceLangId == blood && isWorkspaceTrusted"
+        },
+        {
+          "command": "bloodier.testReaching",
+          "when": "resourceLangId == blood && resourceScheme == file && isWorkspaceTrusted"
         }
       ]
     },

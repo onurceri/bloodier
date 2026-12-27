@@ -1,7 +1,8 @@
+import { sep } from 'node:path'
 import * as vscode from 'vscode'
-import { capture, locate, projectRoot } from './compiler'
+import { capture, locate, outermostRoot, projectRoot } from './compiler'
 import type { Engine } from './engine'
-import { location, readReport, type Report, type TestResult } from './report'
+import { functionAt, location, readListing, readReport, type Report, type TestResult } from './report'
 
 type Data = { name: string; root: string; random: boolean }
 type Options = {
@@ -90,13 +91,14 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
 
     if (!byRoot.size) { void vscode.window.showInformationMessage('None of these tests can run this way: fuzzing needs a test that takes random input.'); return }
     const abort = new AbortController()
-    const stop = token.onCancellationRequested(() => abort.abort())
     const run = controller.createTestRun(request)
+    // The run has its own token: a run started by a command has no other way to be stopped from the Testing view.
+    const stops = [token, run.token].map(t => t.onCancellationRequested(() => abort.abort()))
     for (const items of byRoot.values()) for (const item of items.values()) run.enqueued(item)
     try {
       for (const [root, items] of byRoot) {
         const names = [...items.keys()]
-        for (let i = 0; i < names.length && !token.isCancellationRequested; i += MAX_NAMES) {
+        for (let i = 0; i < names.length && !abort.signal.aborted; i += MAX_NAMES) {
           const batch = names.slice(i, i + MAX_NAMES)
           for (const n of batch) run.started(items.get(n)!)
           let report: Report | undefined, trouble = ''
@@ -105,7 +107,7 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
             report = readReport(out)
             trouble = (report?.problems.join('\n\n') || err || out).trim()
           } catch (e) { trouble = String(e) }
-          if (token.isCancellationRequested) break
+          if (abort.signal.aborted) break
           const seen = new Set<string>()
           for (const r of report?.results ?? []) {
             const item = items.get(r.name)
@@ -120,14 +122,57 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
         }
       }
     } finally {
-      stop.dispose()
+      stops.forEach(s => s.dispose())
       run.end()
       void vscode.commands.executeCommand('setContext', 'bloodier.replayable', [...replays.keys()])
     }
   }
-  controller.createRunProfile('Run', vscode.TestRunProfileKind.Run, (r, t) => runTests(r, t), true)
+  const profile = controller.createRunProfile('Run', vscode.TestRunProfileKind.Run, (r, t) => runTests(r, t), true)
   controller.createRunProfile('Run (Release)', vscode.TestRunProfileKind.Run, (r, t) => runTests(r, t, ['--release']))
   controller.createRunProfile('Fuzz for 10 Seconds per Test', vscode.TestRunProfileKind.Run, (r, t) => runTests(r, t, ['--fuzz', '10s'], d => d.random))
+
+  /** Runs the tests that call the function at the cursor, directly or through other functions. */
+  async function testReaching() {
+    const editor = vscode.window.activeTextEditor, doc = editor?.document
+    const fn = doc?.languageId === 'blood' && doc.uri.scheme === 'file' ? functionAt(await engine.symbols(doc.getText()), editor!.selection.active.line) : undefined
+    if (!doc || !fn) { void vscode.window.showInformationMessage('Put the cursor in a function of a .blood file. Methods inside an impl block are not supported.'); return }
+    const folder = vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath
+    const root = folder && projectRoot(doc.uri.fsPath, folder)
+    if (!root) { void vscode.window.showInformationMessage('Open the folder of the Blood project first.'); return }
+    const command = await compiler()
+    if (!command || doc.isDirty && !(await doc.save())) return
+    const found = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Finding tests that reach ${fn.name}`, cancellable: true }, async (_, token) => {
+      const abort = new AbortController()
+      token.onCancellationRequested(() => abort.abort())
+      let out = '', err = ''
+      // --all-reaching: without it the compiler refuses a list of more than 500 tests.
+      try { ({ out, err } = await capture(command, ['--json', 'test', '--list', '--all-reaching', fn.name], root, abort.signal)) } catch (e) { err = String(e) }
+      if (token.isCancellationRequested) return
+      await scanAll()
+      return readListing(out) ?? { names: [], problems: [(err || out).trim() || 'The compiler printed nothing.'] }
+    })
+    if (!found) return
+    const problem = found.problems.join('\n\n')
+    if (problem) log.warn(`blood test --list ${fn.name}: ${problem}`)
+    const why = problem.split('\n', 1)[0]
+    if (!found.names.length) {
+      if (problem) void vscode.window.showWarningMessage(`Could not find the tests that reach ${fn.name}: ${why}`)
+      else void vscode.window.showInformationMessage(`No test reaches ${fn.name}.`)
+      return
+    }
+    // Other projects in the folder may use the same names.
+    const top = outermostRoot(root, folder), names = new Set(found.names), items: vscode.TestItem[] = []
+    controller.items.forEach(file => file.children.forEach(item => {
+      const d = data.get(item)
+      if (d && names.has(d.name) && (d.root === top || d.root.startsWith(top + sep))) items.push(item)
+    }))
+    const missing = names.size - new Set(items.map(i => data.get(i)!.name)).size
+    if (problem) void vscode.window.showWarningMessage(`Some tests that reach ${fn.name} may be missing: ${why}`)
+    if (missing) void vscode.window.showWarningMessage(`${missing} of the tests that reach ${fn.name} are not in the Test Explorer, so they do not run.`)
+    if (!items.length) return
+    const cancel = new vscode.CancellationTokenSource()
+    try { await runTests(new vscode.TestRunRequest(items, undefined, profile), cancel.token) } finally { cancel.dispose() }
+  }
 
   const timers = new Map<string, NodeJS.Timeout>()
   const watcher = vscode.workspace.createFileSystemWatcher(FILES)
@@ -151,6 +196,7 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
       if (r) await runInTerminal(r.args, r.cwd)
       else void vscode.window.showInformationMessage('Replay works on a failed test that takes random input. Run the test first.')
     }),
+    vscode.commands.registerCommand('bloodier.testReaching', testReaching),
     { dispose: () => timers.forEach(t => clearTimeout(t)) },
   )
 }

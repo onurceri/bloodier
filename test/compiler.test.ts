@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { findCompiler, projectRoot, splitArguments } from '../src/compiler'
+import { findCompiler, outermostRoot, projectRoot, splitArguments } from '../src/compiler'
 
 function inTemp(run: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'bloodier-'))
@@ -26,6 +26,9 @@ test('the project root is the nearest manifest inside the workspace folder', () 
   expect(projectRoot(join(dir, 'app/src/a.blood'), dir)).toBeUndefined()
   writeFileSync(join(dir, 'app/package.blood'), '')
   expect(projectRoot(join(dir, 'app/src/a.blood'), dir)).toBe(join(dir, 'app'))
+  expect(outermostRoot(join(dir, 'app'), dir)).toBe(join(dir, 'app'))
+  writeFileSync(join(dir, 'workspace.blood'), '')
+  expect(outermostRoot(join(dir, 'app'), dir)).toBe(dir)
 }))
 
 test('typed arguments split like in a shell', () => {

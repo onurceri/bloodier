@@ -23,6 +23,16 @@ export function projectRoot(file: string, stop: string): string | undefined {
   }
 }
 
+/** The furthest folder up to `stop` with a manifest, such as the workspace around a package. */
+export function outermostRoot(root: string, stop: string): string {
+  while (root !== stop) {
+    const up = projectRoot(root, stop)
+    if (!up) break
+    root = up
+  }
+  return root
+}
+
 /** A file the compiler named: its paths are relative to the package or to a workspace around it, up to `stop`. */
 export function locate(path: string, root: string, stop: string): string | undefined {
   for (let dir = root; ; dir = dirname(dir)) {

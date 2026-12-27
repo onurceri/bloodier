@@ -1,7 +1,9 @@
 import { beforeAll, expect, test } from 'bun:test'
 // @ts-ignore plain JavaScript module
 import { init, findTests } from '../src/formatter.mjs'
-import { location, readReport } from '../src/report'
+import { functionAt, location, readListing, readReport } from '../src/report'
+// @ts-ignore plain JavaScript module
+import { findSymbols } from '../src/symbols.mjs'
 
 beforeAll(() => init('dist/web-tree-sitter.wasm', 'dist/tree-sitter-blood.wasm'))
 
@@ -38,5 +40,17 @@ test('a report gives each test its result', () => {
 test('a file that does not load is a problem for the whole run', () => {
   expect(readReport(JSON.stringify({ choices: [], refusals: [{ name: 'request', why: 'unterminated string' }] }))).toEqual({ results: [], problems: ['unterminated string'] })
   expect(readReport('usage: blood')).toBeUndefined()
+})
+test('a list gives the names, and says why when there may be more', () => {
+  const list = (choices: string[], refusals: object[]) => readListing(JSON.stringify({ choices: choices.map(name => ({ name })), refusals }))
+  expect(list(['a.x', 'a.y'], [{ name: 'a.y', why: '[check] rejected type_mismatch' }])).toEqual({ names: ['a.x', 'a.y'], problems: [] })
+  expect(list([], [{ name: 'a.f', why: 'no matching tests' }])).toEqual({ names: [], problems: [] })
+  expect(list(['a.x'], [{ name: 'a.f', why: 'incomplete reach: [check] ..' }])).toEqual({ names: ['a.x'], problems: ['incomplete reach: [check] ..'] })
+  expect(list([], [{ name: 'request', why: '[load] rejected syntax_error' }])?.problems).toEqual(['[load] rejected syntax_error'])
+  expect(readListing('error: no')).toBeUndefined()
+})
+test('the function at the cursor', () => {
+  const symbols = findSymbols('namespace a\n\nfn f() {\n}\n\nfn T.g(t: T) {}\nstruct T { x: u64 }\ntest "t" {\n}\nimpl S for T {\n    fn h(t: T) {}\n}\n')
+  expect([0, 2, 3, 4, 5, 6, 7, 10].map(line => functionAt<any>(symbols, line)?.name)).toEqual([undefined, 'a.f', 'a.f', undefined, 'a.T.g', undefined, undefined, undefined])
 })
 test('locations', () => expect(location('nothing here')).toBeUndefined())

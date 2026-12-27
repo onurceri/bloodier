@@ -1,7 +1,7 @@
 # Third-party software
 
 `syntaxes/blood.tmLanguage.json` and the grammar compiled into `tree-sitter-blood.wasm` come from
-[anomalyco/blood](https://github.com/anomalyco/blood) v0.0.19 (`editors/`), under the MIT license below.
+[anomalyco/blood](https://github.com/anomalyco/blood) v0.0.25 (`editors/`), under the MIT license below.
 Bloodier changed the TextMate grammar: function, type and constant names.
 The wasm file is `tree-sitter generate` and `tree-sitter build --wasm` (0.27.3) run on the unmodified `editors/tree-sitter`.
 
