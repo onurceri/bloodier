@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - **Run Tests That Reach This Function** in the right-click menu and the Command Palette runs only the tests that call the function at the cursor, directly or through other functions.
-- Works with Blood 0.0.25 as well as 0.0.19. The grammar now comes from 0.0.25.
-- With 0.0.25, a lint about a whole type or function still underlines its name. Blood no longer adds `@derive(Copy)` itself (since 0.0.23), so that lint has no quick fix there.
 - **Run with Arguments…** above `main` and in the Command Palette. It remembers the last arguments you used.
+- Works with Blood 0.0.25 as well as 0.0.19. The grammar now comes from 0.0.25.
+- The debugger shows the text of `str` values (Blood 0.0.25).
+- With 0.0.25, a lint about a whole type or function still underlines its name. Blood no longer adds `@derive(Copy)` itself (since 0.0.23), so that lint has no quick fix there.
 - The reference count above a declaration counts uses, not the functions that use it. It opens exactly those places.
 - Reference counts no longer run the compiler while you type, and a new name shows no count instead of zero.
 - Outgoing calls in Call Hierarchy no longer point at an unrelated function with the same name. Method calls on values are left out.
@@ -16,7 +17,6 @@
 - Each project has its own folder for debug builds, and a program that is being debugged is not built again.
 - **Debug** is not shown above `main` in a file outside a project.
 - Outgoing calls in Call Hierarchy include generic calls and calls with a trailing block.
-- The debugger shows the text of `str` values (Blood 0.0.25).
 
 ## 0.4.0
 
