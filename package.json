@@ -2,7 +2,7 @@
   "name": "bloodier",
   "displayName": "Bloodier: Blood Formatter & Language Support",
   "description": "Code formatter, Test Explorer, completion, find references, lints and compiler errors for the Blood language. Community project, not official.",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "publisher": "bloodier",
   "license": "MIT",
   "private": true,
@@ -63,6 +63,11 @@
         "path": "./syntaxes/blood.tmLanguage.json"
       }
     ],
+    "breakpoints": [
+      {
+        "language": "blood"
+      }
+    ],
     "snippets": [
       {
         "language": "blood",
@@ -110,7 +115,12 @@
         "bloodier.runLens": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show **Run** above `main`."
+          "markdownDescription": "Show **Run** and **Debug** above `main`."
+        },
+        "bloodier.referencesLens": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show reference counts above top-level declarations."
         }
       }
     },
@@ -120,6 +130,12 @@
         "title": "Run",
         "category": "Blood",
         "icon": "$(play)"
+      },
+      {
+        "command": "bloodier.debug",
+        "title": "Debug",
+        "category": "Blood",
+        "icon": "$(debug-alt)"
       },
       {
         "command": "bloodier.test",
@@ -165,6 +181,11 @@
       {
         "command": "bloodier.testReaching",
         "title": "Run Tests That Reach This Function",
+        "category": "Blood"
+      },
+      {
+        "command": "bloodier.updateCompiler",
+        "title": "Install / Update Compiler",
         "category": "Blood"
       }
     ],

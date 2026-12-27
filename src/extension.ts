@@ -1,13 +1,16 @@
-import { homedir } from 'node:os'
+import { mkdirSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as vscode from 'vscode'
 import { LanguageClient } from 'vscode-languageclient/node'
 import { capture, findCompiler, projectRoot, splitArguments } from './compiler'
 import { Engine, type Lines } from './engine'
-import { isMain, registerCompletion, registerLints, registerReferences, registerRunLens } from './language'
+import { compareVersions, fetchLatestRelease, installRelease, parseVersion, platformAsset } from './installer'
+import { isMain, registerCallHierarchy, registerCompletion, registerLints, registerReferences, registerReferencesLens, registerRunLens, registerSelectionRanges } from './language'
 import { registerTests } from './testing'
 
 const OFFICIAL = 'anomalyco.blood'
+const CODELLDB = 'vadimcn.vscode-lldb'
 let client: LanguageClient | undefined
 let log: vscode.LogOutputChannel
 let status: vscode.LanguageStatusItem
@@ -168,6 +171,116 @@ async function runWithArguments(memory: vscode.Memento, engine: Engine, uri?: vs
   await runMain(uri, name, false, args)
 }
 
+async function debugMain(uri?: vscode.Uri, name?: string) {
+  if (!vscode.extensions.getExtension(CODELLDB)) {
+    const pick = await vscode.window.showErrorMessage('Debugging Blood programs requires the CodeLLDB extension.', 'Install CodeLLDB')
+    if (pick === 'Install CodeLLDB') void vscode.commands.executeCommand('workbench.extensions.installExtension', CODELLDB)
+    return
+  }
+  const command = await requireCompiler()
+  if (!command) return
+  let root: string | undefined, folder: vscode.WorkspaceFolder | undefined
+  if (uri) {
+    const doc = await vscode.workspace.openTextDocument(uri)
+    if (doc.isDirty && !(await doc.save())) return
+    folder = vscode.workspace.getWorkspaceFolder(uri)
+    root = projectRoot(uri.fsPath, folder?.uri.fsPath ?? '')
+  } else {
+    const cur = currentProject()
+    if (cur.doc?.isDirty && cur.file && !(await cur.doc.save())) return
+    root = cur.root ?? cur.cwd
+    folder = cur.doc ? vscode.workspace.getWorkspaceFolder(cur.doc.uri) : vscode.workspace.workspaceFolders?.[0]
+  }
+  if (!root) { void vscode.window.showErrorMessage('Open a Blood project folder (with package.blood) to debug.'); return }
+
+  const outDir = join(tmpdir(), 'bloodier-debug')
+  mkdirSync(outDir, { recursive: true })
+  const safeName = (name ?? 'blood-app').replace(/[^A-Za-z0-9._-]/g, '_')
+  const outPath = join(outDir, process.platform === 'win32' ? `${safeName}.exe` : safeName)
+  const args = ['--json', 'build', ...(name ? [name] : []), '--dev', '--symbols', '-o', outPath]
+
+  const built = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Building Blood program for debugging…', cancellable: true }, async (_p, token) => {
+    const abort = new AbortController()
+    token.onCancellationRequested(() => abort.abort())
+    try {
+      const { out, err } = await capture(command, args, root!, abort.signal)
+      if (abort.signal.aborted) return false
+      let json: any
+      try { json = JSON.parse(out) } catch { /* non-JSON output */ }
+      if (json?.ok === false) {
+        log.error(`blood build --dev --symbols: ${json.message ?? out}`)
+        void vscode.window.showErrorMessage(`Debug build failed: ${json.message ?? 'see the Bloodier output channel.'}`)
+        return false
+      }
+      if (err.trim() && !out.trim()) {
+        log.error(`blood build --dev --symbols: ${err}`)
+        void vscode.window.showErrorMessage('Debug build failed. See the Bloodier output channel.')
+        return false
+      }
+      return true
+    } catch (e) {
+      log.error(`blood build --dev --symbols: ${e}`)
+      void vscode.window.showErrorMessage(`Debug build failed: ${e}`)
+      return false
+    }
+  })
+  if (!built) return
+  await vscode.debug.startDebugging(folder, {
+    type: 'lldb',
+    request: 'launch',
+    name: name ? `Debug ${name}` : 'Debug Blood',
+    program: outPath,
+    args: [],
+    cwd: root,
+  })
+}
+
+async function updateCompiler() {
+  if (!platformAsset('0.0.0')) {
+    void vscode.window.showErrorMessage(`No prebuilt Blood compiler is available for ${process.platform}/${process.arch}.`)
+    return
+  }
+  const existing = compiler()
+  let current: string | undefined
+  if (existing) {
+    try { current = parseVersion((await capture(existing, ['--version'], homedir())).out) } catch { /* ignore */ }
+  }
+  let latest
+  try {
+    latest = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Checking latest Blood release…' }, () => fetchLatestRelease())
+  } catch (e) {
+    log.error(`checking Blood release: ${e}`)
+    void vscode.window.showErrorMessage(`Could not check Blood releases: ${e}`)
+    return
+  }
+  if (current && compareVersions(current, latest.version) >= 0) {
+    const pick = await vscode.window.showInformationMessage(`Blood ${current} is already up to date.`, 'Reinstall')
+    if (pick !== 'Reinstall') return
+  } else {
+    const action = current ? 'Update' : 'Install'
+    const label = current ? `Update Blood compiler from ${current} to ${latest.version}?` : `Install Blood compiler ${latest.version} to ~/.blood?`
+    const pick = await vscode.window.showInformationMessage(label, action)
+    if (pick !== action) return
+  }
+  const rootDir = join(homedir(), '.blood')
+  try {
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Installing Blood ${latest.version}`, cancellable: true }, async (progress, token) => {
+      const abort = new AbortController()
+      token.onCancellationRequested(() => abort.abort())
+      await installRelease(latest, rootDir, abort.signal, (stage, received, total) => {
+        const detail = received && total ? ` (${Math.round(received / 1048576)}/${Math.round(total / 1048576)} MB)` : ''
+        progress.report({ message: `${stage}${detail}` })
+      })
+    })
+    await startServer()
+    void vscode.window.showInformationMessage(`Installed Blood ${latest.version}.`)
+  } catch (e) {
+    if (String(e).includes('AbortError')) return
+    log.error(`installing Blood ${latest.version}: ${e}`)
+    void vscode.window.showErrorMessage(`Installing Blood ${latest.version} failed: ${e}`)
+  }
+}
+
 export async function activate(context: vscode.ExtensionContext) {
   log = vscode.window.createOutputChannel('Bloodier', { log: true })
   const engine = new Engine(join(context.extensionPath, 'dist'))
@@ -179,10 +292,14 @@ export async function activate(context: vscode.ExtensionContext) {
     log, engine, status,
     vscode.languages.registerDocumentFormattingEditProvider({ language: 'blood' }, formatter),
     vscode.languages.registerDocumentRangeFormattingEditProvider({ language: 'blood' }, formatter),
-    registerLints(options), registerReferences(options), registerCompletion(options), registerRunLens(options),
+    registerLints(options), registerReferences(options), registerCallHierarchy(options), registerReferencesLens(options),
+    registerSelectionRanges(options), registerCompletion(options), registerRunLens(options),
     vscode.tasks.registerTaskProvider('blood', taskProvider),
     vscode.commands.registerCommand('bloodier.runMain', runMain),
     vscode.commands.registerCommand('bloodier.runWithArguments', (uri?: vscode.Uri, name?: string, typed?: string) => runWithArguments(context.workspaceState, engine, uri, name, typed)),
+    vscode.commands.registerCommand('bloodier.debugMain', debugMain),
+    vscode.commands.registerCommand('bloodier.debug', () => debugMain()),
+    vscode.commands.registerCommand('bloodier.updateCompiler', updateCompiler),
     ...VERBS.map(v => vscode.commands.registerCommand(`bloodier.${v}`, () => runVerb(v))),
     registerTests({ engine, log, compiler: requireCompiler, runInTerminal }),
     vscode.commands.registerCommand('bloodier.restartServer', startServer),

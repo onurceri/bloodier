@@ -3,7 +3,7 @@ import * as vscode from 'vscode'
 import { capture, locate, projectRoot } from './compiler'
 import type { Engine, FoundSymbol } from './engine'
 import { firstLine, readLints, unusedLocal, type Finding } from './lints'
-import { arrange, complete, readNames, type Entry, type Known, type Names } from './names'
+import { arrange, complete, postfixItems, readCallers, readNames, type Entry, type Known, type Names } from './names'
 
 export type Options = {
   engine: Engine
@@ -144,31 +144,39 @@ export function registerLints(options: Options): vscode.Disposable {
 }
 
 // ---- find all references -------------------------------------------------
+type ResolvedSymbol = { name: string; kind: string; line: number; endLine: number; at: vscode.Location }
+
+/** The compiler's name for what is at the cursor. */
+async function nameAt(engine: Engine, doc: vscode.TextDocument, position: vscode.Position): Promise<ResolvedSymbol | undefined> {
+  const here = (await engine.symbols(doc.getText())).find(s => range(s.at).contains(position))
+  if (here) return { ...here, at: new vscode.Location(doc.uri, range(here.at)) }
+  const found = await vscode.commands.executeCommand<(vscode.Location | vscode.LocationLink)[]>('vscode.executeDefinitionProvider', doc.uri, position)
+  const first = found?.[0]
+  if (!first) return
+  const [uri, start] = 'targetUri' in first ? [first.targetUri, (first.targetSelectionRange ?? first.targetRange).start] : [first.uri, first.range.start]
+  const target = await vscode.workspace.openTextDocument(uri)
+  const s = (await engine.symbols(target.getText())).find(s => range(s.at).contains(start))
+  return s && { ...s, at: new vscode.Location(uri, range(s.at)) }
+}
+
+const SYMBOL_KINDS: Record<string, vscode.SymbolKind> = {
+  fn: vscode.SymbolKind.Function, struct: vscode.SymbolKind.Struct, enum: vscode.SymbolKind.Enum,
+  trait: vscode.SymbolKind.Interface, service: vscode.SymbolKind.Interface, layer: vscode.SymbolKind.Class,
+  bundle: vscode.SymbolKind.Class, const: vscode.SymbolKind.Constant, type: vscode.SymbolKind.TypeParameter,
+  test: vscode.SymbolKind.Method,
+}
+
 export function registerReferences(options: Options): vscode.Disposable {
   const { engine } = options
-
-  /** The compiler's name for what is at the cursor. */
-  async function nameAt(doc: vscode.TextDocument, position: vscode.Position): Promise<{ name: string; at: vscode.Location } | undefined> {
-    const here = (await engine.symbols(doc.getText())).find(s => range(s.at).contains(position))
-    if (here) return { name: here.name, at: new vscode.Location(doc.uri, range(here.at)) }
-    const found = await vscode.commands.executeCommand<(vscode.Location | vscode.LocationLink)[]>('vscode.executeDefinitionProvider', doc.uri, position)
-    const first = found?.[0]
-    if (!first) return
-    const [uri, start] = 'targetUri' in first ? [first.targetUri, (first.targetSelectionRange ?? first.targetRange).start] : [first.uri, first.range.start]
-    const target = await vscode.workspace.openTextDocument(uri)
-    const s = (await engine.symbols(target.getText())).find(s => range(s.at).contains(start))
-    return s && { name: s.name, at: new vscode.Location(uri, range(s.at)) }
-  }
 
   return vscode.languages.registerReferenceProvider(BLOOD, {
     async provideReferences(doc, position, context, token) {
       const root = rootOf(doc.uri)
       if (!root || !options.compiler()) return
-      const target = await nameAt(doc, position)
+      const target = await nameAt(engine, doc, position)
       if (!target || token.isCancellationRequested) return
       const out = await ask(options, ['show', '--callers', '--kind', 'all', target.name], root, until(token))
-      let callers: { name: string; file: string; line: number }[] | undefined
-      try { callers = JSON.parse(out ?? '').callers } catch { /* cancelled, or not a report */ }
+      const callers = out ? readCallers(out)?.get(target.name) : undefined
       if (!callers || token.isCancellationRequested) return
       const byFile = new Map<string, typeof callers>()
       for (const c of callers) byFile.set(c.file, [...byFile.get(c.file) ?? [], c])
@@ -190,6 +198,159 @@ export function registerReferences(options: Options): vscode.Disposable {
         }
       }
       return result
+    },
+  })
+}
+
+// ---- call hierarchy ------------------------------------------------------
+export function registerCallHierarchy(options: Options): vscode.Disposable {
+  const { engine } = options
+  const makeItem = (name: string, kind: string, uri: vscode.Uri, fullRange: vscode.Range, selectionRange: vscode.Range) => {
+    const short = name.split('.').at(-1) ?? name
+    const detail = name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : ''
+    return new vscode.CallHierarchyItem(SYMBOL_KINDS[kind] ?? vscode.SymbolKind.Function, short, detail, uri, fullRange, selectionRange)
+  }
+  const fullName = (item: vscode.CallHierarchyItem) => item.detail ? `${item.detail}.${item.name}` : item.name
+
+  return vscode.languages.registerCallHierarchyProvider(BLOOD, {
+    async prepareCallHierarchy(doc, position, token) {
+      if (!rootOf(doc.uri) || !options.compiler()) return
+      const target = await nameAt(engine, doc, position)
+      if (!target || token.isCancellationRequested) return
+      const targetDoc = await vscode.workspace.openTextDocument(target.at.uri)
+      const endCol = targetDoc.lineAt(Math.min(target.endLine, targetDoc.lineCount - 1)).text.length
+      return makeItem(target.name, target.kind, target.at.uri, new vscode.Range(target.line, 0, target.endLine, endCol), target.at.range)
+    },
+    async provideCallHierarchyIncomingCalls(item, token) {
+      const root = rootOf(item.uri)
+      if (!root || !options.compiler()) return []
+      const target = fullName(item)
+      const out = await ask(options, ['show', '--callers', '--kind', 'all', target], root, until(token))
+      const callers = out ? readCallers(out)?.get(target) : undefined
+      if (!callers || token.isCancellationRequested) return []
+      const byFile = new Map<string, typeof callers>()
+      for (const c of callers) byFile.set(c.file, [...byFile.get(c.file) ?? [], c])
+      const word = item.name
+      const result: vscode.CallHierarchyIncomingCall[] = []
+      for (const [path, users] of byFile) {
+        const uri = find(path, root)
+        if (!uri) continue
+        const doc = await vscode.workspace.openTextDocument(uri)
+        const text = doc.getText()
+        const [symbols, spots] = await Promise.all([engine.symbols(text), engine.uses(text, word)])
+        for (const user of users) {
+          const s = symbols.find(s => s.name === user.name)
+          const [from, to] = s ? [s.line, s.endLine] : [user.line - 1, user.line - 1]
+          const inside = spots.filter(p => p.line >= from && p.line <= to && !(s && s.at.line === p.line && s.at.start === p.start))
+          const sel = s ? range(s.at) : new vscode.Range(from, 0, from, 0)
+          const full = new vscode.Range(from, 0, to, doc.lineAt(Math.min(to, doc.lineCount - 1)).text.length)
+          const fromRanges = inside.length ? inside.map(range) : [sel]
+          result.push(new vscode.CallHierarchyIncomingCall(makeItem(user.name, s?.kind ?? user.kind ?? 'fn', uri, full, sel), fromRanges))
+        }
+      }
+      return result
+    },
+    async provideCallHierarchyOutgoingCalls(item, token) {
+      const root = rootOf(item.uri)
+      if (!root || !options.compiler()) return []
+      const doc = await vscode.workspace.openTextDocument(item.uri)
+      const [calls, mapOut] = await Promise.all([
+        engine.calls(doc.getText(), item.range.start.line, item.range.end.line),
+        ask(options, ['map', '--sig'], root, until(token)),
+      ])
+      const known = mapOut ? readNames(mapOut) : undefined
+      if (!known || !calls.length || token.isCancellationRequested) return []
+      const ns = item.detail
+      const selfName = fullName(item)
+      const resolve = (callee: string, word: string): Known | undefined =>
+        known.find(k => k.name === callee || (ns && k.name === `${ns}.${callee}`))
+        ?? known.find(k => k.name.endsWith(`.${callee}`))
+        ?? known.find(k => k.name.split('.').at(-1) === word)
+      const grouped = new Map<string, { known: Known; ranges: vscode.Range[] }>()
+      for (const c of calls) {
+        const hit = resolve(c.callee, c.word)
+        if (!hit || hit.name === selfName || !hit.file) continue
+        const bucket = grouped.get(hit.name) ?? { known: hit, ranges: [] }
+        bucket.ranges.push(range(c.at))
+        grouped.set(hit.name, bucket)
+      }
+      const result: vscode.CallHierarchyOutgoingCall[] = []
+      for (const { known: k, ranges } of grouped.values()) {
+        const uri = k.file && find(k.file, root)
+        if (!uri) continue
+        const targetDoc = await vscode.workspace.openTextDocument(uri)
+        const s = (await engine.symbols(targetDoc.getText())).find(sym => sym.name === k.name)
+        const sel = s ? range(s.at) : new vscode.Range(0, 0, 0, 0)
+        const full = s ? new vscode.Range(s.line, 0, s.endLine, targetDoc.lineAt(Math.min(s.endLine, targetDoc.lineCount - 1)).text.length) : sel
+        result.push(new vscode.CallHierarchyOutgoingCall(makeItem(k.name, k.kind, uri, full, sel), ranges))
+      }
+      return result
+    },
+  })
+}
+
+// ---- references CodeLens -------------------------------------------------
+export function registerReferencesLens(options: Options): vscode.Disposable {
+  const { engine } = options
+  const changed = new vscode.EventEmitter<void>()
+  const cache = new Map<string, Map<string, number>>()
+  const clear = () => { cache.clear(); changed.fire() }
+
+  return vscode.Disposable.from(
+    changed,
+    vscode.workspace.onDidSaveTextDocument(d => { if (isBlood(d)) clear() }),
+    vscode.workspace.onDidGrantWorkspaceTrust(clear),
+    vscode.workspace.onDidChangeConfiguration(e => {
+      if (e.affectsConfiguration('bloodier.referencesLens') || e.affectsConfiguration('bloodier.compilerPath')) clear()
+    }),
+    vscode.commands.registerCommand('bloodier.showReferences', async (uri: vscode.Uri, position: vscode.Position) => {
+      const locations = await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeReferenceProvider', uri, position) ?? []
+      await vscode.commands.executeCommand('editor.action.showReferences', uri, position, locations)
+    }),
+    vscode.languages.registerCodeLensProvider(BLOOD, {
+      onDidChangeCodeLenses: changed.event,
+      async provideCodeLenses(doc, token) {
+        if (!vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('bloodier').get('referencesLens', true)) return []
+        const root = rootOf(doc.uri)
+        if (!root || !options.compiler()) return []
+        const symbols = (await engine.symbols(doc.getText())).filter(s => s.kind !== 'test' && s.kind !== 'impl')
+        if (!symbols.length || token.isCancellationRequested) return []
+        const key = `${doc.uri.toString()}@${doc.version}`
+        let counts = cache.get(key)
+        if (!counts) {
+          const out = await ask(options, ['show', '--callers', '--kind', 'all', ...symbols.map(s => s.name)], root, until(token))
+          const callers = out ? readCallers(out) : undefined
+          if (!callers || token.isCancellationRequested) return []
+          counts = new Map([...callers].map(([name, list]) => [name, list.length]))
+          cache.set(key, counts)
+        }
+        return symbols.map(s => {
+          const n = counts!.get(s.name) ?? 0
+          return new vscode.CodeLens(range(s.at), {
+            title: `${n} ${n === 1 ? 'reference' : 'references'}`,
+            command: 'bloodier.showReferences',
+            arguments: [doc.uri, new vscode.Position(s.at.line, s.at.start)],
+          })
+        })
+      },
+    }),
+  )
+}
+
+// ---- smart selection ranges ----------------------------------------------
+export function registerSelectionRanges({ engine }: Options): vscode.Disposable {
+  return vscode.languages.registerSelectionRangeProvider(BLOOD, {
+    async provideSelectionRanges(doc, positions, token) {
+      const lists = await engine.selectionRanges(doc.getText(), positions.map(p => ({ line: p.line, character: p.character })))
+      if (token.isCancellationRequested) return []
+      return lists.map(spans => {
+        let current: vscode.SelectionRange | undefined
+        for (let i = spans.length - 1; i >= 0; i--) {
+          const { start, end } = spans[i]
+          current = new vscode.SelectionRange(new vscode.Range(start.line, start.character, end.line, end.character), current)
+        }
+        return current ?? new vscode.SelectionRange(new vscode.Range(0, 0, 0, 0))
+      })
     },
   })
 }
@@ -231,7 +392,7 @@ export function registerCompletion(options: Options): vscode.Disposable {
       this.sortText = `${entry.path ? 0 : entry.known ? 1 : 2}${entry.label}`
     }
   }
-  const provider: vscode.CompletionItemProvider<Item> = {
+  const provider: vscode.CompletionItemProvider<vscode.CompletionItem> = {
     async provideCompletionItems(doc, position) {
       const root = rootOf(doc.uri)
       if (root) {
@@ -239,9 +400,25 @@ export function registerCompletion(options: Options): vscode.Disposable {
         if (!projects.get(root)!.names.size) await loading
       }
       const text = doc.getText(), at = doc.offsetAt(position)
-      return complete(root ? projects.get(root)!.names : new Map(), text.slice(0, at), text.slice(at)).map(e => new Item(e, root))
+      const entries = complete(root ? projects.get(root)!.names : new Map(), text.slice(0, at), text.slice(at))
+      if (entries.length) return entries.map(e => new Item(e, root))
+      const target = await options.engine.postfix(text, position.line, position.character)
+      if (!target) return []
+      const replaceRange = new vscode.Range(target.dot.line, target.dot.character + 1, target.end.line, target.end.character)
+      const deleteExpr = vscode.TextEdit.delete(new vscode.Range(target.start.line, target.start.character, target.dot.line, target.dot.character + 1))
+      return postfixItems(target.expr, target.prefix, target.standalone).map(t => {
+        const item = new vscode.CompletionItem(t.label, vscode.CompletionItemKind.Snippet)
+        item.detail = t.detail
+        item.insertText = new vscode.SnippetString(t.snippet)
+        item.range = replaceRange
+        item.additionalTextEdits = [deleteExpr]
+        item.filterText = t.label
+        item.sortText = `9${t.label}`
+        return item
+      })
     },
     async resolveCompletionItem(item, token) {
+      if (!(item instanceof Item)) return item
       const name = item.entry.known && item.entry.path
       if (!name || !item.root) return item
       const out = await ask(options, ['show', '--sig', '--docs', name], item.root, until(token))
@@ -282,6 +459,7 @@ export function registerRunLens({ engine }: Options): vscode.Disposable {
           new vscode.CodeLens(range(s.at), { title: '$(play) Run', command: 'bloodier.runMain', arguments: [doc.uri, s.name] }),
           new vscode.CodeLens(range(s.at), { title: 'Run (Release)', command: 'bloodier.runMain', arguments: [doc.uri, s.name, true] }),
           new vscode.CodeLens(range(s.at), { title: 'Run with Arguments…', command: 'bloodier.runWithArguments', arguments: [doc.uri, s.name] }),
+          new vscode.CodeLens(range(s.at), { title: '$(debug-alt) Debug', command: 'bloodier.debugMain', arguments: [doc.uri, s.name] }),
         ])
       },
     }),

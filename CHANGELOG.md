@@ -5,10 +5,16 @@
 - **Run Tests That Reach This Function** in the right-click menu and the Command Palette runs only the tests that call the function at the cursor, directly or through other functions.
 - Works with Blood 0.0.25 as well as 0.0.19. The grammar now comes from 0.0.25.
 - With 0.0.25, a lint about a whole type or function still underlines its name. Blood no longer adds `@derive(Copy)` itself (since 0.0.23), so that lint has no quick fix there.
-
-## 0.3.1
-
 - **Run with Arguments…** above `main` and in the Command Palette. It remembers the last arguments you used.
+
+## 0.4.0
+
+- Smart Selection (`SelectionRangeProvider`) expands through Blood AST nodes without needing the compiler.
+- Postfix completion (`value.if`, `value.match`, `value.let`, `value.return`, `value.dbg`, `value.try`, `value.not`, `value.some`, `value.ok`, `value.err`) works after any expression dot.
+- Call Hierarchy (Incoming and Outgoing Calls) and reference count CodeLens (`bloodier.referencesLens`) above top-level declarations.
+- Breakpoints in `.blood` files, **Blood: Debug**, and **Debug** CodeLens above `main` using CodeLLDB (`blood build --dev --symbols`).
+- **Blood: Install / Update Compiler** downloads the latest Blood release, verifies its SHA-256 checksum, and installs it to `~/.blood`.
+- Compiler auto-detection now also checks `%LOCALAPPDATA%\Programs\Blood\bin` on Windows.
 
 ## 0.3.0
 
