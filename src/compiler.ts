@@ -1,22 +1,38 @@
 import { spawn } from 'node:child_process'
-import { accessSync, constants, existsSync, statSync } from 'node:fs'
-import { delimiter, dirname, join } from 'node:path'
-
-const exe = process.platform === 'win32' ? 'blood.exe' : 'blood'
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 function runnable(path: string): boolean {
   try { accessSync(path, constants.X_OK); return statSync(path).isFile() } catch { return false }
 }
 
-/** The `blood` compiler: the setting, else PATH, else the installer's default folder. */
-export function findCompiler(setting: string, pathVar: string | undefined, home: string, localAppData = process.env.LOCALAPPDATA): string | undefined {
+const onPath = (pathVar: string | undefined, platform: NodeJS.Platform) => (pathVar ?? '').split(platform === 'win32' ? ';' : ':').filter(Boolean)
+
+/** The `blood` compiler: the setting, else PATH, else where the installers put it. */
+export function findCompiler(setting: string, pathVar: string | undefined, home: string, localAppData = process.env.LOCALAPPDATA, platform = process.platform): string | undefined {
   if (setting) return runnable(setting) ? setting : undefined
+  const win = platform === 'win32'
   const dirs = [
-    ...(pathVar ?? '').split(delimiter).filter(Boolean),
+    ...onPath(pathVar, platform),
+    // On Windows Bloodier's own install is `default`, a junction: links to files need extra rights there.
+    ...(win ? [join(home, '.blood', 'default')] : []),
     join(home, '.blood', 'bin'),
-    ...(process.platform === 'win32' && localAppData ? [join(localAppData, 'Programs', 'Blood', 'bin')] : []),
+    ...(win && localAppData ? [join(localAppData, 'Programs', 'Blood', 'bin')] : []),
   ]
-  return dirs.map(d => join(d, exe)).find(runnable)
+  return dirs.map(d => join(d, win ? 'blood.exe' : 'blood')).find(runnable)
+}
+
+/** Why `used`, the compiler Bloodier picked, is not the `installed` one; undefined when it is. */
+export function otherCompiler(installed: string, used: string | undefined, setting: string, pathVar: string | undefined, platform = process.platform): string | undefined {
+  const real = (path: string) => {
+    try { path = realpathSync(path) } catch { /* compared as it is */ }
+    return platform === 'win32' ? path.toLowerCase() : path
+  }
+  if (used && real(used) === real(installed)) return
+  if (setting) return `the bloodier.compilerPath setting points to ${setting}`
+  if (!used) return 'no runnable compiler was found'
+  const from = onPath(pathVar, platform).some(d => join(d, platform === 'win32' ? 'blood.exe' : 'blood') === used) ? 'comes first on your PATH' : 'is found first'
+  return `${used} ${from}`
 }
 
 /** The nearest folder at or above `file` with a Blood manifest, not going above `stop`. */

@@ -9,7 +9,8 @@ export type FoundSymbol = { name: string; kind: string; line: number; endLine: n
 export type Lines = { start: number; end: number }
 export type Pos = { line: number; character: number }
 export type Span = { start: Pos; end: Pos }
-export type PostfixTarget = { expr: string; prefix: string; start: Pos; dot: Pos; end: Pos; standalone: boolean }
+export type PostfixTarget = { expr: string; prefix: string; start: Pos; dot: Pos; end: Pos; standalone: boolean; kind: string; braced: boolean }
+export type FileIndex = { symbols: FoundSymbol[]; uses: Record<string, Spot[]> }
 export type FoundCall = { callee: string; word: string; at: Spot }
 type Reply<T> = { id: number; value?: T; error?: string }
 
@@ -24,6 +25,7 @@ export class Engine {
   findTests(text: string) { return this.request<FoundTest[]>({ kind: 'tests', text }) }
   async symbols(text: string) { return (await this.request<FoundSymbol[]>({ kind: 'symbols', text })).value ?? [] }
   async uses(text: string, word: string) { return (await this.request<Spot[]>({ kind: 'name', text, word })).value ?? [] }
+  async index(text: string, words: string[]) { return (await this.request<FileIndex>({ kind: 'index', text, words })).value ?? { symbols: [], uses: {} } }
   async selectionRanges(text: string, positions: Pos[]) { return (await this.request<Span[][]>({ kind: 'selection', text, positions })).value ?? [] }
   async postfix(text: string, line: number, character: number) { return (await this.request<PostfixTarget | null>({ kind: 'postfix', text, line, character })).value ?? null }
   async calls(text: string, fromLine: number, toLine: number) { return (await this.request<FoundCall[]>({ kind: 'calls', text, fromLine, toLine })).value ?? [] }

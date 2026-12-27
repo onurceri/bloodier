@@ -118,14 +118,62 @@ exports.run = async () => {
     const outgoing = await vscode.commands.executeCommand('vscode.provideOutgoingCalls', mainItem)
     assert.ok(outgoing.some(c => c.to.name === 'add'))
   })
-  await step('references CodeLens shows counts and Debug lens appears above main', async () => {
-    const lenses = await until('ref lenses', async () => {
-      const l = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri, 20)
-      return l.some(x => x.command?.command === 'bloodier.showReferences') && l
-    })
-    const addLens = lenses.find(x => x.command?.command === 'bloodier.showReferences' && x.range.start.line === 3)
-    assert.equal(addLens?.command?.title, '2 references')
+  await step('outgoing calls leave out an unrelated function with the same name as a method', async () => {
+    const calls = vscode.Uri.file(path.join(process.env.BLOODIER_PROJECT, 'hello/calls.blood'))
+    fs.writeFileSync(calls.fsPath, 'namespace hello.calls\n\npub fn len() -> u64 { 0 }\n\npub fn method() -> u64 {\n    let v = [hello.add(1, 2)]\n    v.len()\n}\n\npub fn bare() -> u64 { len() }\n')
+    try {
+      await vscode.workspace.openTextDocument(calls)
+      const to = async line => {
+        const [item] = await vscode.commands.executeCommand('vscode.prepareCallHierarchy', calls, new vscode.Position(line, 8))
+        return (await vscode.commands.executeCommand('vscode.provideOutgoingCalls', item)).map(c => c.to.name)
+      }
+      assert.deepEqual(await to(4), ['add'])
+      assert.deepEqual(await to(9), ['len'])
+    } finally { fs.rmSync(calls.fsPath) }
+  })
+  const lensesNow = () => vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri, 20)
+  const referenceLens = (lenses, line) => lenses.find(x => x.command?.command === 'bloodier.showReferences' && x.range.start.line === line)
+  await step('references CodeLens counts the uses it opens, and Debug lens appears above main', async () => {
+    const lenses = await until('three uses of add', async () => { const l = await lensesNow(); return referenceLens(l, 3)?.command.title === '3 references' && l })
+    const { command, arguments: args } = referenceLens(lenses, 3).command
+    const opened = await vscode.commands.executeCommand(command, ...args)
+    assert.deepEqual(opened.map(l => path.basename(l.uri.fsPath) + ':' + l.range.start.line).sort(), ['main.blood:10', 'main.blood:9', 'use.blood:2'])
+    await vscode.commands.executeCommand('closeReferenceSearch')
     assert.ok(lenses.some(x => x.command?.command === 'bloodier.debugMain'))
+  })
+  await step('references CodeLens does not ask the compiler while typing, and knows no count for a new name', async () => {
+    // A compiler that writes down what it was asked.
+    const dir = path.dirname(process.env.BLOODIER_PROJECT), log = path.join(dir, 'asked.txt'), wrapper = path.join(dir, 'blood-wrapper')
+    const real = process.env.PATH.split(':').map(d => path.join(d, 'blood')).find(f => fs.existsSync(f))
+    fs.writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 })
+    const settings = vscode.workspace.getConfiguration('bloodier')
+    const asked = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(l => l.includes('show --callers')).length : 0
+    const pause = () => new Promise(r => setTimeout(r, 1500))
+    try {
+      await settings.update('compilerPath', wrapper, vscode.ConfigurationTarget.Global)
+      await pause()
+      await until('a count from the new compiler', async () => referenceLens(await lensesNow(), 3)?.command.title === '3 references' && asked())
+      const before = asked()
+      await view.edit(e => e.insert(new vscode.Position(1, 0), '\n\n'))
+      await view.edit(e => e.insert(new vscode.Position(doc.lineCount, 0), 'pub fn fresh() -> u64 { 1 }\n'))
+      const fresh = doc.lineCount - 2
+      let lenses = await lensesNow()
+      assert.equal(referenceLens(lenses, 5)?.command.title, '3 references')
+      assert.ok(!referenceLens(lenses, fresh)?.command.title)
+      await pause()
+      await lensesNow()
+      assert.equal(asked(), before)
+      // A change on disk asks again, while the new function is still unsaved.
+      fs.appendFileSync(mathUri.fsPath, '\n')
+      lenses = await until('asked again', async () => { const l = await lensesNow(); return asked() > before && referenceLens(l, 5)?.command.title === '3 references' && l })
+      assert.ok(!referenceLens(lenses, fresh)?.command.title)
+      await doc.save()
+      await until('the count of the saved function', async () => referenceLens(await lensesNow(), fresh)?.command.title === '0 references')
+    } finally {
+      await settings.update('compilerPath', undefined, vscode.ConfigurationTarget.Global)
+      await set(MAIN)
+      await doc.save()
+    }
   })
   const labels = async (at, trigger, resolve) => (await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, at, trigger, resolve)).items
   await step('postfix completion works after an expression dot', async () => {
