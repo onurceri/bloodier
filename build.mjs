@@ -10,3 +10,4 @@ await Promise.all([
 ])
 cpSync('node_modules/web-tree-sitter/web-tree-sitter.wasm', 'dist/web-tree-sitter.wasm')
 cpSync('assets/tree-sitter-blood.wasm', 'dist/tree-sitter-blood.wasm')
+cpSync('src/blood_str.py', 'dist/blood_str.py')

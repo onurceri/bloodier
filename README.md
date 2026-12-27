@@ -40,7 +40,7 @@ It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/ite
 ## Use
 
 - **Format a file:** run **Format Document** (`Shift+Option+F` on macOS, `Shift+Alt+F` on Windows).
-- **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files.
+- **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files. It needs a Blood project, not a single script. On the last line of `main`, press Continue (`F5`) rather than Step Over, because stepping past it shows machine code that has no source. With Blood 0.0.25, `str` values show their text, or `<not available>` once Blood has freed them; 0.0.19 gives the debugger no variables.
 - **Run with arguments:** click **Run with Arguments…** above `main` and type them as in a terminal, such as `check --json`. The last ones are remembered.
 - **Install or update Blood:** run **Blood: Install / Update Compiler** to download the latest release, verify its SHA-256 checksum, and install it to `~/.blood`. If `bloodier.compilerPath` or a `blood` on your PATH still wins over the new one, the message says which.
 - **Build:** **Run Build Task** (`Cmd+Shift+B` or `Ctrl+Shift+B`) offers Check and Build. Errors in files you don't have open are listed in the Problems view too.
@@ -107,7 +107,7 @@ node dist/cli.mjs --check FILE...   # list unformatted files and exit with 1
 node dist/cli.mjs --write FILE...   # format files in place
 ```
 
-It exits with 2 if a file could not be formatted safely.
+It exits with 2 if a file could not be read, written or formatted safely. The other files are still handled.
 
 ## Known limits
 

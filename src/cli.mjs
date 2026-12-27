@@ -16,13 +16,15 @@ async function main() {
   await init(asset('web-tree-sitter.wasm'), asset('tree-sitter-blood.wasm'))
   let code = 0
   for (const f of files) {
-    const src = readFileSync(f, 'utf8')
-    let out = null
+    let src, out = null
+    try { src = readFileSync(f, 'utf8') } catch (e) { console.error(`${f}: ${e.message}`); code = 2; continue }
     try { out = format(src) } catch { /* too deeply nested: reported below */ }
     if (out == null) { console.error(`${f}: left unchanged, could not format it safely`); code = 2; continue }
     if (!flags.length) process.stdout.write(out)
     else if (out !== src) {
-      if (flags[0] === '--write') { writeFileSync(f, out); console.log(`formatted ${f}`) }
+      if (flags[0] === '--write') {
+        try { writeFileSync(f, out); console.log(`formatted ${f}`) } catch (e) { console.error(`${f}: ${e.message}`); code = 2 }
+      }
       else { console.log(`not formatted: ${f}`); code ||= 1 }
     }
   }

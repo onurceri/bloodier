@@ -496,11 +496,13 @@ export function registerRunLens({ engine }: Options): vscode.Disposable {
       onDidChangeCodeLenses: changed.event,
       async provideCodeLenses(doc) {
         if (!vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('bloodier').get('runLens', true)) return []
+        // Debugging builds the program, which blood only does inside a project; a script just runs.
+        const project = projectRoot(doc.uri.fsPath, folderOf(doc.uri) ?? '')
         return (await engine.symbols(doc.getText())).filter(isMain).flatMap(s => [
           new vscode.CodeLens(range(s.at), { title: '$(play) Run', command: 'bloodier.runMain', arguments: [doc.uri, s.name] }),
           new vscode.CodeLens(range(s.at), { title: 'Run (Release)', command: 'bloodier.runMain', arguments: [doc.uri, s.name, true] }),
           new vscode.CodeLens(range(s.at), { title: 'Run with Arguments…', command: 'bloodier.runWithArguments', arguments: [doc.uri, s.name] }),
-          new vscode.CodeLens(range(s.at), { title: '$(debug-alt) Debug', command: 'bloodier.debugMain', arguments: [doc.uri, s.name] }),
+          ...(project ? [new vscode.CodeLens(range(s.at), { title: '$(debug-alt) Debug', command: 'bloodier.debugMain', arguments: [doc.uri, s.name] })] : []),
         ])
       },
     }),

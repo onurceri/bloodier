@@ -257,3 +257,27 @@ test('package.json contributes breakpoints, debug, compiler update and reference
   expect(cmds).toContain('bloodier.debug')
   expect(cmds).toContain('bloodier.updateCompiler')
 })
+
+test('outgoing calls include generic calls and trailing blocks, without type arguments', () => {
+  const src = [
+    'namespace a',
+    'fn f(v: W) {',
+    '    g<u64>(1)',
+    '    ns.g<u64>(1)',
+    '    Type.make<Vec<u64>>(1)',
+    '    Box<u64>.new()',
+    '    w { n => n }',
+    '    ns.w { n => n }',
+    '    w<u64> { n => n }',
+    '    ns.w<Foo> { n => n }',
+    '    r(1) { 2 }',
+    '    r<u64>(1) { 2 }',
+    '    v.map<u64>(1)',
+    '    v.each { n => n }',
+    '}',
+  ].join('\n')
+  const got = findCalls(src, 1, 14)
+  expect(got.map((c: any) => c.callee)).toEqual(['g', 'ns.g', 'Type.make', 'Box.new', 'w', 'ns.w', 'w', 'ns.w', 'r', 'r'])
+  expect(got.map((c: any) => c.word)).toEqual(['g', 'g', 'make', 'new', 'w', 'w', 'w', 'w', 'r', 'r'])
+  expect(got[2].at).toEqual({ line: 4, start: 9, end: 13 })
+})

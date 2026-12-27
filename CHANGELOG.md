@@ -11,6 +11,12 @@
 - Outgoing calls in Call Hierarchy no longer point at an unrelated function with the same name. Method calls on values are left out.
 - Postfix `.not` negates the whole expression, `.if`, `.while` and `.match` add parentheses where Blood needs them, `.dbg` works on `true` and `false`, and `.try` is offered only after a call.
 - **Install / Update Compiler** now works on a new Windows machine, and says when another compiler is still the one in use.
+- The command line reports a file it cannot read or write, goes on with the rest and exits with 2.
+- A failed debug build shows its reason, and the debugger does not start.
+- Each project has its own folder for debug builds, and a program that is being debugged is not built again.
+- **Debug** is not shown above `main` in a file outside a project.
+- Outgoing calls in Call Hierarchy include generic calls and calls with a trailing block.
+- The debugger shows the text of `str` values (Blood 0.0.25).
 
 ## 0.4.0
 

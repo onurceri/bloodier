@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import * as vscode from 'vscode'
 import { LanguageClient } from 'vscode-languageclient/node'
 import { capture, findCompiler, otherCompiler, projectRoot, splitArguments } from './compiler'
+import { buildFailure, debugArguments, debugBinary, launchConfig } from './debug'
 import { Engine, type Lines } from './engine'
 import { compareVersions, fetchLatestRelease, installRelease, parseVersion, platformAsset } from './installer'
 import { isMain, registerCallHierarchy, registerCompletion, registerLints, registerReferences, registerReferencesLens, registerRunLens, registerSelectionRanges } from './language'
@@ -15,6 +16,9 @@ let client: LanguageClient | undefined
 let log: vscode.LogOutputChannel
 let status: vscode.LanguageStatusItem
 const compilerChanged = new vscode.EventEmitter<void>()
+// A program that is being built or debugged is not built over.
+const building = new Set<string>()
+const sessions = new Set<vscode.DebugSession>()
 
 const config = () => vscode.workspace.getConfiguration('bloodier')
 const compiler = () => findCompiler(config().get('compilerPath', ''), process.env.PATH, homedir())
@@ -173,7 +177,7 @@ async function runWithArguments(memory: vscode.Memento, engine: Engine, uri?: vs
   await runMain(uri, name, false, args)
 }
 
-async function debugMain(uri?: vscode.Uri, name?: string) {
+async function debugMain(summaries: string, uri?: vscode.Uri, name?: string) {
   if (!vscode.extensions.getExtension(CODELLDB)) {
     const pick = await vscode.window.showErrorMessage('Debugging Blood programs requires the CodeLLDB extension.', 'Install CodeLLDB')
     if (pick === 'Install CodeLLDB') void vscode.commands.executeCommand('workbench.extensions.installExtension', CODELLDB)
@@ -181,59 +185,51 @@ async function debugMain(uri?: vscode.Uri, name?: string) {
   }
   const command = await requireCompiler()
   if (!command) return
-  let root: string | undefined, folder: vscode.WorkspaceFolder | undefined
+  let root: string | undefined, folder: vscode.WorkspaceFolder | undefined, script = false
   if (uri) {
     const doc = await vscode.workspace.openTextDocument(uri)
     if (doc.isDirty && !(await doc.save())) return
     folder = vscode.workspace.getWorkspaceFolder(uri)
     root = projectRoot(uri.fsPath, folder?.uri.fsPath ?? '')
+    script = !root
   } else {
     const cur = currentProject()
     if (cur.doc?.isDirty && cur.file && !(await cur.doc.save())) return
+    script = !!cur.file && !cur.root
     root = cur.root ?? cur.cwd
     folder = cur.doc ? vscode.workspace.getWorkspaceFolder(cur.doc.uri) : vscode.workspace.workspaceFolders?.[0]
   }
+  if (script) { void vscode.window.showErrorMessage('This file is not in a Blood project (package.blood). It can run as a script, but blood cannot build it for debugging.'); return }
   if (!root) { void vscode.window.showErrorMessage('Open a Blood project folder (with package.blood) to debug.'); return }
 
-  const outDir = join(tmpdir(), 'bloodier-debug')
-  mkdirSync(outDir, { recursive: true })
-  const safeName = (name ?? 'blood-app').replace(/[^A-Za-z0-9._-]/g, '_')
-  const outPath = join(outDir, process.platform === 'win32' ? `${safeName}.exe` : safeName)
-  const args = ['--json', 'build', ...(name ? [name] : []), '--dev', '--symbols', '-o', outPath]
+  const program = debugBinary(tmpdir(), root, name)
+  if (building.has(program) || [...sessions].some(s => s.configuration.program === program)) {
+    void vscode.window.showInformationMessage('This program is already being debugged. Stop that session first.')
+    return
+  }
+  building.add(program)
+  try {
+    mkdirSync(dirname(program), { recursive: true })
+    if (await debugBuildSucceeds(command, debugArguments(name, program), root)) await vscode.debug.startDebugging(folder, launchConfig(name, program, root, summaries))
+  } finally { building.delete(program) }
+}
 
-  const built = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Building Blood program for debugging…', cancellable: true }, async (_p, token) => {
+function debugBuildSucceeds(command: string, args: string[], root: string) {
+  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Building Blood program for debugging…', cancellable: true }, async (_p, token) => {
     const abort = new AbortController()
     token.onCancellationRequested(() => abort.abort())
     try {
-      const { out, err } = await capture(command, args, root!, abort.signal)
+      const { out, err } = await capture(command, args, root, abort.signal)
       if (abort.signal.aborted) return false
-      let json: any
-      try { json = JSON.parse(out) } catch { /* non-JSON output */ }
-      if (json?.ok === false) {
-        log.error(`blood build --dev --symbols: ${json.message ?? out}`)
-        void vscode.window.showErrorMessage(`Debug build failed: ${json.message ?? 'see the Bloodier output channel.'}`)
-        return false
-      }
-      if (err.trim() && !out.trim()) {
-        log.error(`blood build --dev --symbols: ${err}`)
-        void vscode.window.showErrorMessage('Debug build failed. See the Bloodier output channel.')
-        return false
-      }
-      return true
+      const failure = buildFailure(out, err)
+      if (!failure) return true
+      log.error(`blood build --dev --symbols: ${failure.full}`)
+      void vscode.window.showErrorMessage(`Debug build failed: ${failure.line}`, 'Show Output').then(pick => { if (pick) log.show() })
     } catch (e) {
       log.error(`blood build --dev --symbols: ${e}`)
       void vscode.window.showErrorMessage(`Debug build failed: ${e}`)
-      return false
     }
-  })
-  if (!built) return
-  await vscode.debug.startDebugging(folder, {
-    type: 'lldb',
-    request: 'launch',
-    name: name ? `Debug ${name}` : 'Debug Blood',
-    program: outPath,
-    args: [],
-    cwd: root,
+    return false
   })
 }
 
@@ -292,6 +288,7 @@ export async function activate(context: vscode.ExtensionContext) {
   status.name = 'Blood Compiler'
   const formatter = formattingProvider(engine)
   const options = { engine, log, compiler: trustedCompiler, onCompiler: compilerChanged.event }
+  const summaries = context.asAbsolutePath(join('dist', 'blood_str.py'))
   context.subscriptions.push(
     log, engine, status,
     vscode.languages.registerDocumentFormattingEditProvider({ language: 'blood' }, formatter),
@@ -301,8 +298,10 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.tasks.registerTaskProvider('blood', taskProvider),
     vscode.commands.registerCommand('bloodier.runMain', runMain),
     vscode.commands.registerCommand('bloodier.runWithArguments', (uri?: vscode.Uri, name?: string, typed?: string) => runWithArguments(context.workspaceState, engine, uri, name, typed)),
-    vscode.commands.registerCommand('bloodier.debugMain', debugMain),
-    vscode.commands.registerCommand('bloodier.debug', () => debugMain()),
+    vscode.commands.registerCommand('bloodier.debugMain', (uri?: vscode.Uri, name?: string) => debugMain(summaries, uri, name)),
+    vscode.commands.registerCommand('bloodier.debug', () => debugMain(summaries)),
+    vscode.debug.onDidStartDebugSession(s => sessions.add(s)),
+    vscode.debug.onDidTerminateDebugSession(s => sessions.delete(s)),
     vscode.commands.registerCommand('bloodier.updateCompiler', updateCompiler),
     ...VERBS.map(v => vscode.commands.registerCommand(`bloodier.${v}`, () => runVerb(v))),
     registerTests({ engine, log, compiler: requireCompiler, runInTerminal }),

@@ -56,6 +56,10 @@ export function indexFile(src, words) {
   return withTree(src, root => ({ symbols: symbolsOf(root), uses: Object.fromEntries(spotsOf(root, words)) }))
 }
 
+const CALLS = new Set(['call_expr', 'generic_call_expr', 'call_block_expr'])
+/** The text of a callee, without type arguments and spaces. */
+const calleeOf = n => n.type === 'type_arguments' ? '' : n.childCount ? n.children.map(calleeOf).join('') : n.text
+
 const samePos = (a, b) => a.line === b.line && a.character === b.character
 const spanOf = n => ({
   start: { line: n.startPosition.row, character: n.startPosition.column },
@@ -176,6 +180,7 @@ export function findCalls(src, fromLine, toLine) {
     const lastIdent = n => {
       if (NAMES.has(n.type)) return n
       for (let i = n.namedChildren.length - 1; i >= 0; i--) {
+        if (n.namedChildren[i].type === 'type_arguments') continue
         const hit = lastIdent(n.namedChildren[i])
         if (hit) return hit
       }
@@ -183,10 +188,12 @@ export function findCalls(src, fromLine, toLine) {
     }
     const visit = n => {
       if (n.endPosition.row < fromLine || n.startPosition.row > toLine) return
-      if (n.type === 'call_expr' && n.startPosition.row >= fromLine && n.endPosition.row <= toLine) {
-        const fn = n.namedChildren[0]
+      if (CALLS.has(n.type) && n.startPosition.row >= fromLine && n.endPosition.row <= toLine) {
+        let fn = n.childForFieldName('function') ?? n.namedChildren[0]
+        // `f(a) { .. }` holds the call `f(a)`, which is counted by itself.
+        if (CALLS.has(fn?.type)) fn = null
         const id = fn && lastIdent(fn)
-        const callee = id && plain(fn.text).replace(/\s+/g, '')
+        const callee = id && plain(calleeOf(fn))
         if (id && !isLocal(n, callee.split('.')[0])) {
           out.push({
             callee,
