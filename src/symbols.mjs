@@ -4,46 +4,56 @@ import { withTree } from './formatter.mjs'
 const plain = s => s.replace(/r#/g, '')
 const NAMES = new Set(['identifier', 'raw_identifier'])
 
+function symbolsOf(root) {
+  let namespace = ''
+  const out = []
+  for (const n of root.namedChildren) {
+    if (n.type === 'namespace_item') { namespace = plain(n.namedChildren.filter(k => NAMES.has(k.type)).map(k => k.text).join('.')); continue }
+    const parts = n.childrenForFieldName('name').filter(k => k.type !== '.')
+    if (!parts.length) continue
+    const last = parts.at(-1)
+    let name = plain(parts.map(k => k.text).join('.'))
+    if (n.type === 'test_item') try { name = JSON.parse(last.text) } catch { name = last.text.slice(1, -1) }
+    out.push({
+      name: namespace ? `${namespace}.${name}` : name, kind: n.type.replace(/_item$/, ''),
+      line: n.startPosition.row, endLine: n.endPosition.row,
+      at: { line: last.startPosition.row, start: last.startPosition.column, end: last.endPosition.column },
+    })
+  }
+  return out
+}
+
+/** Where each of `words` is used as a name, in one walk. */
+function spotsOf(root, words) {
+  const out = new Map(words.map(w => [w, []]))
+  const c = root.walk()
+  const visit = () => {
+    do {
+      const interpolated = c.nodeType === 'interpolation_name'
+      if (NAMES.has(c.nodeType) || interpolated) {
+        out.get(plain(c.nodeText).replace(/^\$/, ''))?.push({ line: c.startPosition.row, start: c.startPosition.column + (interpolated ? 1 : 0), end: c.endPosition.column })
+      }
+      if (c.gotoFirstChild()) { visit(); c.gotoParent() }
+    } while (c.gotoNextSibling())
+  }
+  visit()
+  c.delete()
+  return out
+}
+
 /** Top-level declarations by the compiler's name for them. Lines and columns start at 0. */
 export function findSymbols(src) {
-  return withTree(src, root => {
-    let namespace = ''
-    const out = []
-    for (const n of root.namedChildren) {
-      if (n.type === 'namespace_item') { namespace = plain(n.namedChildren.filter(k => NAMES.has(k.type)).map(k => k.text).join('.')); continue }
-      const parts = n.childrenForFieldName('name').filter(k => k.type !== '.')
-      if (!parts.length) continue
-      const last = parts.at(-1)
-      let name = plain(parts.map(k => k.text).join('.'))
-      if (n.type === 'test_item') try { name = JSON.parse(last.text) } catch { name = last.text.slice(1, -1) }
-      out.push({
-        name: namespace ? `${namespace}.${name}` : name, kind: n.type.replace(/_item$/, ''),
-        line: n.startPosition.row, endLine: n.endPosition.row,
-        at: { line: last.startPosition.row, start: last.startPosition.column, end: last.endPosition.column },
-      })
-    }
-    return out
-  })
+  return withTree(src, symbolsOf)
 }
 
 /** Where `word` is used as a name: not in comments or plain text, but also inside `"${..}"`. */
 export function findName(src, word) {
-  return withTree(src, root => {
-    const out = []
-    const c = root.walk()
-    const visit = () => {
-      do {
-        const interpolated = c.nodeType === 'interpolation_name'
-        if ((NAMES.has(c.nodeType) || interpolated) && plain(c.nodeText).replace(/^\$/, '') === word) {
-          out.push({ line: c.startPosition.row, start: c.startPosition.column + (interpolated ? 1 : 0), end: c.endPosition.column })
-        }
-        if (c.gotoFirstChild()) { visit(); c.gotoParent() }
-      } while (c.gotoNextSibling())
-    }
-    visit()
-    c.delete()
-    return out
-  })
+  return withTree(src, root => spotsOf(root, [word]).get(word))
+}
+
+/** The declarations of a file and the uses of several names, from one parse. */
+export function indexFile(src, words) {
+  return withTree(src, root => ({ symbols: symbolsOf(root), uses: Object.fromEntries(spotsOf(root, words)) }))
 }
 
 const samePos = (a, b) => a.line === b.line && a.character === b.character
@@ -69,6 +79,10 @@ const COMMENTS = new Set(['line_comment', 'block_comment', 'doc_comment'])
 const STRINGS = new Set(['string', 'raw_string', 'byte_string', 'block_string', 'char', 'c_string'])
 const EXPR_NODES = new Set(['primary', 'identifier', 'raw_identifier', 'number', 'boolean', 'string', 'raw_string', 'byte_string', 'block_string', 'char', 'c_string', 'tuple_expr', 'array_expr', 'struct_expr', 'parenthesized_expr'])
 const isExpr = n => n.type.endsWith('_expr') || EXPR_NODES.has(n.type)
+/** A struct literal or a trailing block outside any brackets, which an `if`, `while` or `match` header cannot hold. */
+const braced = n => n.type === 'construct_expr' || n.type === 'call_block_expr' ||
+  !['argument', 'block', 'tuple_expr', 'list_expr', 'array_expr'].includes(n.type) &&
+  n.namedChildren.some((k, i) => !(n.type === 'index_expr' && i > 0) && braced(k))
 
 function lineOffset(src, line) {
   let offset = 0
@@ -105,7 +119,7 @@ export function postfixTarget(src, line, character) {
     let best = null
     for (let n = leaf; n; n = n.parent) {
       if (n.endPosition.row !== line || n.endPosition.column !== dotCol) break
-      if (n.type === 'statement' || n.type === 'let_statement' || n.type === 'block' || n.type === 'argument' || n.type === 'source_file' || n.type.endsWith('_item')) break
+      if (n.type === 'statement' || n.type === 'let_statement' || n.type === 'assignment_expr' || n.type === 'block' || n.type === 'argument' || n.type === 'source_file' || n.type.endsWith('_item')) break
       if (isExpr(n)) best = n
     }
     if (!best || best.hasError) return null
@@ -118,11 +132,44 @@ export function postfixTarget(src, line, character) {
       dot: { line, character: dotCol },
       end: { line, character },
       standalone,
+      kind: best.type,
+      braced: braced(best),
     }
   })
 }
 
-/** Call sites inside `[fromLine, toLine]` with their callee text and final identifier spot. */
+/** Names a pattern binds: single names, and fields given without a value. */
+function patternNames(n) {
+  if (n.type === 'path') return n.namedChildren.length === 1 ? [plain(n.text)] : []
+  if (n.type === 'field_initializer' && !n.childForFieldName('value')) return [plain(n.text)]
+  return n.namedChildren.filter(k => !(k.type === 'path' && n.type === 'construct_expr')).flatMap(patternNames)
+}
+/** Names bound by the `is` tests of a condition. */
+const isNames = n => n.children.some(k => k.type === 'is')
+  ? patternNames(n.namedChildren.at(-1))
+  : n.namedChildren.flatMap(isNames)
+
+/** Whether `name` is a local or a parameter where `node` is, so it does not mean a declaration of that name. */
+function isLocal(node, name) {
+  for (let n = node; n.parent; n = n.parent) {
+    const p = n.parent
+    for (let i = 0; i < p.childCount; i++) {
+      const k = p.child(i)
+      if (k.endIndex > n.startIndex) break
+      const bound = k.type === 'parameters' ? k.namedChildren.flatMap(a => a.childForFieldName('name')?.text ?? [])
+        : k.type === 'block_params' ? k.namedChildren.map(a => a.text)
+        : k.type === 'statement' && k.namedChildren[0]?.type === 'let_statement' ? patternNames(k.namedChildren[0].childForFieldName('pattern') ?? k)
+        // A `let` binds only what follows it, and the list of a `for` is outside its pattern.
+        : p.fieldNameForChild(i) === 'pattern' && p.type !== 'let_statement' && p.childForFieldName('iterable')?.id !== n.id ? patternNames(k)
+        : p.fieldNameForChild(i) === 'condition' ? isNames(k)
+        : []
+      if (bound.includes(name)) return true
+    }
+  }
+  return false
+}
+
+/** Call sites inside `[fromLine, toLine]` with their callee text and final identifier spot. Calls on locals are left out. */
 export function findCalls(src, fromLine, toLine) {
   return withTree(src, root => {
     const out = []
@@ -139,9 +186,10 @@ export function findCalls(src, fromLine, toLine) {
       if (n.type === 'call_expr' && n.startPosition.row >= fromLine && n.endPosition.row <= toLine) {
         const fn = n.namedChildren[0]
         const id = fn && lastIdent(fn)
-        if (fn && id) {
+        const callee = id && plain(fn.text).replace(/\s+/g, '')
+        if (id && !isLocal(n, callee.split('.')[0])) {
           out.push({
-            callee: plain(fn.text),
+            callee,
             word: plain(id.text),
             at: { line: id.startPosition.row, start: id.startPosition.column, end: id.endPosition.column },
           })

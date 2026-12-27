@@ -6,6 +6,11 @@
 - Works with Blood 0.0.25 as well as 0.0.19. The grammar now comes from 0.0.25.
 - With 0.0.25, a lint about a whole type or function still underlines its name. Blood no longer adds `@derive(Copy)` itself (since 0.0.23), so that lint has no quick fix there.
 - **Run with Arguments…** above `main` and in the Command Palette. It remembers the last arguments you used.
+- The reference count above a declaration counts uses, not the functions that use it. It opens exactly those places.
+- Reference counts no longer run the compiler while you type, and a new name shows no count instead of zero.
+- Outgoing calls in Call Hierarchy no longer point at an unrelated function with the same name. Method calls on values are left out.
+- Postfix `.not` negates the whole expression, `.if`, `.while` and `.match` add parentheses where Blood needs them, `.dbg` works on `true` and `false`, and `.try` is offered only after a call.
+- **Install / Update Compiler** now works on a new Windows machine, and says when another compiler is still the one in use.
 
 ## 0.4.0
 

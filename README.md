@@ -35,14 +35,14 @@ Search for **Bloodier** in the Extensions view, or run:
 code --install-extension bloodier.bloodier
 ```
 
-It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=bloodier.bloodier).
+It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=bloodier.bloodier) and on [Open VSX](https://open-vsx.org/extension/bloodier/bloodier).
 
 ## Use
 
 - **Format a file:** run **Format Document** (`Shift+Option+F` on macOS, `Shift+Alt+F` on Windows).
 - **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files.
 - **Run with arguments:** click **Run with Arguments…** above `main` and type them as in a terminal, such as `check --json`. The last ones are remembered.
-- **Install or update Blood:** run **Blood: Install / Update Compiler** to download the latest release, verify its SHA-256 checksum, and install it to `~/.blood`.
+- **Install or update Blood:** run **Blood: Install / Update Compiler** to download the latest release, verify its SHA-256 checksum, and install it to `~/.blood`. If `bloodier.compilerPath` or a `blood` on your PATH still wins over the new one, the message says which.
 - **Build:** **Run Build Task** (`Cmd+Shift+B` or `Ctrl+Shift+B`) offers Check and Build. Errors in files you don't have open are listed in the Problems view too.
 - **Fix a lint:** put the cursor on it and open the quick fixes, or run **Blood: Fix Lints in File**. This saves the file first.
 - **Run a test:** click the play icon next to it, or open the **Testing** view to run a file or the whole project.
@@ -89,7 +89,7 @@ Commit your work before formatting a whole project, so the changes are easy to r
 | Setting | Default | What it does |
 |---|---|---|
 | `bloodier.printWidth` | `100` | Line width the formatter tries to stay within |
-| `bloodier.compilerPath` | empty | Path to `blood`. When empty, Bloodier looks on your PATH, in `~/.blood/bin`, and on Windows in `%LOCALAPPDATA%\Programs\Blood\bin` |
+| `bloodier.compilerPath` | empty | Path to `blood`. When empty, Bloodier looks on your PATH, then on Windows in `~/.blood/default`, then in `~/.blood/bin`, and on Windows also in `%LOCALAPPDATA%\Programs\Blood\bin` |
 | `bloodier.languageServer` | `auto` | `on`, `off`, or `auto`, which steps aside if the official Blood extension brings its own language support |
 | `bloodier.lintOnSave` | `true` | Show what `blood lint` finds in a file when you open or save it |
 | `bloodier.runLens` | `true` | Show **Run** and **Debug** above `main` |
@@ -113,7 +113,8 @@ It exits with 2 if a file could not be formatted safely.
 
 - A few files with unusual syntax are left unchanged.
 - Completion does not know the type of a value, so after `value.` it offers postfix templates (`if`, `match`, `let`, `dbg`, …) rather than type members. Your project's names update when you save.
-- Find All References reads the saved project, and works for functions, types and constants, not for local variables. The compiler reports which functions use a name; Bloodier then looks for the name inside them, so a method with the same name on another type can appear too.
+- Find All References reads the saved project, and works for functions, types and constants, not for local variables. The compiler reports which functions use a name; Bloodier then looks for the name inside them, so a method with the same name on another type can appear too. The reference counts above declarations count these places, and update when you save.
+- Outgoing calls in Call Hierarchy leave out method calls on values, such as `list.len()`, because their type is not known.
 - Lints need a project without errors. If linting a file takes over 30 seconds, it stops until the window reloads.
 - Test results arrive when the whole run ends, not one by one. Program debugging uses CodeLLDB (`--dev --symbols`); there is no test debugging or coverage yet.
 - **Run Tests That Reach This Function** does not work on a method inside an `impl` block, because the compiler cannot name it.

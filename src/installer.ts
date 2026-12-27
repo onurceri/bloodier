@@ -124,7 +124,7 @@ function runCommand(cmd: string, args: string[]): Promise<void> {
   })
 }
 
-function replaceSymlink(linkPath: string, target: string) {
+function replaceSymlink(linkPath: string, target: string, type?: 'junction') {
   try {
     const st = lstatSync(linkPath)
     if (st.isSymbolicLink() || st.isFile()) unlinkSync(linkPath)
@@ -132,7 +132,7 @@ function replaceSymlink(linkPath: string, target: string) {
   } catch (e: any) {
     if (e?.code !== 'ENOENT') throw e
   }
-  symlinkSync(target, linkPath)
+  symlinkSync(target, linkPath, type)
 }
 
 /** Verifies SHA-256, extracts a Blood release archive, and installs it under `rootDir` (default `~/.blood`). */
@@ -151,12 +151,12 @@ export async function installFromArchive(opts: {
   const toolchainsDir = join(rootDir, 'toolchains')
   const binDir = join(rootDir, 'bin')
   mkdirSync(toolchainsDir, { recursive: true })
-  mkdirSync(binDir, { recursive: true })
+  if (platform !== 'win32') mkdirSync(binDir, { recursive: true })
 
   const staging = mkdtempSync(join(toolchainsDir, `.stage-${version}-`))
   try {
     if (archivePath.endsWith('.zip')) {
-      if (platform === 'win32') await runCommand('powershell', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${staging.replace(/'/g, "''")}' -Force`])
+      if (process.platform === 'win32') await runCommand('powershell', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${staging.replace(/'/g, "''")}' -Force`])
       else await runCommand('unzip', ['-q', archivePath, '-d', staging])
     } else {
       await runCommand('tar', ['-xzf', archivePath, '-C', staging])
@@ -176,7 +176,11 @@ export async function installFromArchive(opts: {
     renameSync(extractedRoot, targetDir)
     rmSync(staging, { recursive: true, force: true })
 
-    if (platform === 'win32') return join(targetDir, exeName)
+    // A junction needs no rights to create, unlike a symbolic link; only Windows tells them apart.
+    if (platform === 'win32') {
+      replaceSymlink(join(rootDir, 'default'), targetDir, 'junction')
+      return join(rootDir, 'default', exeName)
+    }
     replaceSymlink(join(rootDir, 'default'), join('toolchains', `v${version}`))
     const binPath = join(binDir, exeName)
     replaceSymlink(binPath, join('..', 'default', exeName))

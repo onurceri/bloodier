@@ -1,3 +1,5 @@
+import type { FoundSymbol, Spot } from './engine'
+
 /** Names the compiler knows, arranged for completion. */
 export type Known = { name: string; kind: string; sig: string; file?: string }
 /** `known` is missing for a part of a path that is only a namespace. */
@@ -31,21 +33,56 @@ export function readCallers(text: string): Map<string, Caller[]> | undefined {
   return out.size ? out : undefined
 }
 
+/** Where `users`, the callers in one file, use a name; `spots` are the places the name appears in that file. */
+export function useSpots(users: Caller[], symbols: FoundSymbol[], spots: Spot[]): Spot[] {
+  const found = new Map<string, Spot>()
+  for (const user of users) {
+    // By name first: lines can be off while the file has unsaved changes.
+    const s = symbols.find(s => s.name === user.name)
+    const [from, to] = s ? [s.line, s.endLine] : [user.line - 1, user.line - 1]
+    const inside = spots.filter(p => p.line >= from && p.line <= to && !(s && s.at.line === p.line && s.at.start === p.start))
+    // It can be used without its name, as in `.{ x: 1 }`; then the user itself is the best place to show.
+    for (const p of inside.length ? inside : [s ? s.at : { line: from, start: 0, end: 0 }]) found.set(`${p.line}:${p.start}`, p)
+  }
+  return [...found.values()]
+}
+
+/**
+ * The declaration that a call in `self`, under `namespace`, goes to. Blood reads a path from the namespace or
+ * from the top, and in a method a bare name can also be another function of the same type.
+ */
+export function resolveCall(known: Known[], callee: string, namespace: string, self: string): Known | undefined {
+  const join = (...parts: string[]) => parts.filter(Boolean).join('.')
+  const type = self.slice(namespace ? namespace.length + 1 : 0).split('.').slice(0, -1).join('.')
+  const paths = [join(namespace, callee), callee, ...(type && !callee.includes('.') ? [join(namespace, type, callee)] : [])]
+  for (const path of paths) {
+    const hit = known.find(k => k.name === path)
+    if (hit) return hit
+  }
+}
+
 const escapeSnippet = (s: string) => s.replace(/[\\$}]/g, '\\$&')
 
-/** Postfix completion snippets for an expression before `.<prefix>`. */
-export function postfixItems(expr: string, prefix: string, standalone: boolean): PostfixSnippet[] {
+/** Expressions that `!` can go straight in front of. */
+const TIGHT = new Set(['primary', 'identifier', 'raw_identifier', 'number', 'boolean', 'string', 'call_expr', 'generic_call_expr', 'call_block_expr', 'member_expr', 'index_expr', 'unary_expr', 'question_expr', 'construct_expr', 'if_expr', 'match_expr'])
+/** What `try` accepts, besides a block. */
+const CALLS = new Set(['call_expr', 'generic_call_expr', 'call_block_expr'])
+
+/** Postfix completion snippets for an expression before `.<prefix>`; `kind` and `braced` are what the parser saw. */
+export function postfixItems(expr: string, prefix: string, standalone: boolean, kind = '', braced = false): PostfixSnippet[] {
   const safe = escapeSnippet(expr)
-  const dbg = /^[A-Za-z_]\w*$/.test(expr) ? 'dbg("\\$' + safe + '")$0' : 'dbg("\\${' + safe + '}")$0'
+  const dbg = /^[A-Za-z_]\w*$/.test(expr) && !KEYWORDS.includes(expr) ? 'dbg("\\$' + safe + '")$0' : 'dbg("\\${' + safe + '}")$0'
+  const head = (s: string) => braced ? `(${s})` : s
+  const not = (s: string) => TIGHT.has(kind) ? `!${s}` : `!(${s})`
   const all: (PostfixSnippet & { standalone?: boolean })[] = [
-    { label: 'if', detail: `if ${expr} { ... }`, snippet: `if ${safe} {\n\t$0\n}` },
-    { label: 'while', detail: `while ${expr} { ... }`, snippet: `while ${safe} {\n\t$0\n}` },
-    { label: 'match', detail: `match ${expr} { ... }`, snippet: `match ${safe} {\n\t$0\n}` },
+    { label: 'if', detail: `if ${head(expr)} { ... }`, snippet: `if ${head(safe)} {\n\t$0\n}` },
+    { label: 'while', detail: `while ${head(expr)} { ... }`, snippet: `while ${head(safe)} {\n\t$0\n}` },
+    { label: 'match', detail: `match ${head(expr)} { ... }`, snippet: `match ${head(safe)} {\n\t$0\n}` },
     { label: 'let', detail: `let name = ${expr}`, snippet: `let \${1:name} = ${safe}$0`, standalone: true },
     { label: 'return', detail: `return ${expr}`, snippet: `return ${safe}$0`, standalone: true },
     { label: 'dbg', detail: `dbg("${expr}")`, snippet: dbg },
-    { label: 'try', detail: `try ${expr}`, snippet: `try ${safe}$0` },
-    { label: 'not', detail: `!${expr}`, snippet: `!${safe}$0` },
+    ...(CALLS.has(kind) ? [{ label: 'try', detail: `try ${expr}`, snippet: `try ${safe}$0` }] : []),
+    { label: 'not', detail: not(expr), snippet: `${not(safe)}$0` },
     { label: 'some', detail: `.Some(${expr})`, snippet: `.Some(${safe})$0` },
     { label: 'ok', detail: `.Ok(${expr})`, snippet: `.Ok(${safe})$0` },
     { label: 'err', detail: `.Err(${expr})`, snippet: `.Err(${safe})$0` },

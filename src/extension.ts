@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as vscode from 'vscode'
 import { LanguageClient } from 'vscode-languageclient/node'
-import { capture, findCompiler, projectRoot, splitArguments } from './compiler'
+import { capture, findCompiler, otherCompiler, projectRoot, splitArguments } from './compiler'
 import { Engine, type Lines } from './engine'
 import { compareVersions, fetchLatestRelease, installRelease, parseVersion, platformAsset } from './installer'
 import { isMain, registerCallHierarchy, registerCompletion, registerLints, registerReferences, registerReferencesLens, registerRunLens, registerSelectionRanges } from './language'
@@ -14,6 +14,7 @@ const CODELLDB = 'vadimcn.vscode-lldb'
 let client: LanguageClient | undefined
 let log: vscode.LogOutputChannel
 let status: vscode.LanguageStatusItem
+const compilerChanged = new vscode.EventEmitter<void>()
 
 const config = () => vscode.workspace.getConfiguration('bloodier')
 const compiler = () => findCompiler(config().get('compilerPath', ''), process.env.PATH, homedir())
@@ -72,6 +73,7 @@ async function showCompiler(command: string | undefined) {
 
 async function startServer() {
   await stopServer()
+  compilerChanged.fire()
   const command = trustedCompiler()
   void showCompiler(command)
   if (!vscode.workspace.isTrusted || !serverWanted()) return
@@ -264,16 +266,18 @@ async function updateCompiler() {
   }
   const rootDir = join(homedir(), '.blood')
   try {
-    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Installing Blood ${latest.version}`, cancellable: true }, async (progress, token) => {
+    const installed = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Installing Blood ${latest.version}`, cancellable: true }, async (progress, token) => {
       const abort = new AbortController()
       token.onCancellationRequested(() => abort.abort())
-      await installRelease(latest, rootDir, abort.signal, (stage, received, total) => {
+      return installRelease(latest, rootDir, abort.signal, (stage, received, total) => {
         const detail = received && total ? ` (${Math.round(received / 1048576)}/${Math.round(total / 1048576)} MB)` : ''
         progress.report({ message: `${stage}${detail}` })
       })
     })
     await startServer()
-    void vscode.window.showInformationMessage(`Installed Blood ${latest.version}.`)
+    const why = otherCompiler(installed, compiler(), config().get('compilerPath', ''), process.env.PATH)
+    if (why) void vscode.window.showWarningMessage(`Blood ${latest.version} is in ~/.blood, but Bloodier does not use it: ${why}.`)
+    else void vscode.window.showInformationMessage(`Installed Blood ${latest.version}.`)
   } catch (e) {
     if (String(e).includes('AbortError')) return
     log.error(`installing Blood ${latest.version}: ${e}`)
@@ -287,7 +291,7 @@ export async function activate(context: vscode.ExtensionContext) {
   status = vscode.languages.createLanguageStatusItem('bloodier.compiler', { language: 'blood' })
   status.name = 'Blood Compiler'
   const formatter = formattingProvider(engine)
-  const options = { engine, log, compiler: trustedCompiler }
+  const options = { engine, log, compiler: trustedCompiler, onCompiler: compilerChanged.event }
   context.subscriptions.push(
     log, engine, status,
     vscode.languages.registerDocumentFormattingEditProvider({ language: 'blood' }, formatter),

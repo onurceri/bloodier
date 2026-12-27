@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs'
 // @ts-ignore plain JavaScript module
 import { init, format, formatRanges, lineChanges } from '../src/formatter.mjs'
 // @ts-ignore plain JavaScript module
-import { findCalls, findName, findSymbols, postfixTarget, selectionRanges } from '../src/symbols.mjs'
+import { findCalls, findName, findSymbols, indexFile, postfixTarget, selectionRanges } from '../src/symbols.mjs'
 import { firstLine, readLints, unusedLocal } from '../src/lints'
-import { arrange, complete, postfixItems, readCallers, readNames } from '../src/names'
+import { arrange, complete, postfixItems, readCallers, readNames, resolveCall, useSpots } from '../src/names'
 
 beforeAll(() => init('dist/web-tree-sitter.wasm', 'dist/tree-sitter-blood.wasm'))
 
@@ -152,6 +152,86 @@ test('call sites inside a function range are extracted for outgoing call hierarc
     { callee: 'std.sys.Stdio.write_out', word: 'write_out', at: { line: 3, start: 18, end: 27 } },
     { callee: 'greet', word: 'greet', at: { line: 3, start: 28, end: 33 } },
   ])
+})
+
+test('references are uses, not calling functions, and leave the declaration out', () => {
+  const src = 'namespace a\nfn add(x: u64) -> u64 { if x == 0 { 0 } else { add(x - 1) } }\nfn main() {\n    let y = add(add(1))\n    assert "${add(y)}" == "0"\n}\n'
+  const { symbols, uses } = indexFile(src, ['add', 'main'])
+  expect(uses.add).toEqual(findName(src, 'add'))
+  expect(symbols).toEqual(findSymbols(src))
+  const caller = (name: string, line: number) => ({ name, file: 'a.blood', line })
+  // Three uses in main and one recursive call, from two callers; a caller listed twice adds nothing.
+  const got = useSpots([caller('a.main', 3), caller('a.add', 2), caller('a.main', 3)], symbols, uses.add)
+  expect(got.map((p: any) => [p.line, p.start])).toEqual([[3, 12], [3, 16], [4, 14], [1, uses.add[1].start]])
+  // A use without the name shows the caller itself.
+  expect(useSpots([caller('a.main', 3)], symbols, [])).toEqual([symbols[1].at])
+  expect(useSpots([], symbols, uses.add)).toEqual([])
+})
+
+test('a call goes to what the compiler would call, or nowhere', () => {
+  const known = ['hello.len', 'hello.add', 'hello.util.helper', 'hello.Point.origin', 'hello.Point.len', 'hello.origin', 'other.go', 'std.x.go'].map(name => ({ name, kind: 'fn', sig: '' }))
+  const to = (callee: string, namespace = 'hello', self = `${namespace}.main`) => resolveCall(known, callee, namespace, self)?.name
+  expect(to('add')).toBe('hello.add')
+  expect(to('util.helper')).toBe('hello.util.helper')
+  expect(to('Point.origin')).toBe('hello.Point.origin')
+  expect(to('hello.util.helper', 'other')).toBe('hello.util.helper')
+  expect(to('hello.Point.origin', 'other')).toBe('hello.Point.origin')
+  for (const callee of ['v.len', 'foo().len', 'x.add', 'go']) expect(to(callee)).toBeUndefined()
+  expect(to('add', 'other')).toBeUndefined()
+  expect(to('helper')).toBeUndefined()
+  // In a method a bare name is the namespace's function first, then the type's.
+  expect(to('origin', 'hello', 'hello.Point.len')).toBe('hello.origin')
+  expect(to('len', 'hello', 'hello.Point.origin')).toBe('hello.len')
+  expect(resolveCall(known.filter(k => k.name !== 'hello.len'), 'len', 'hello', 'hello.Point.origin')?.name).toBe('hello.Point.len')
+})
+
+test('calls on locals are not calls of a declaration with that name', () => {
+  const src = [
+    'namespace a',
+    'fn f(util: W, add: fn(u64) -> u64) {',
+    '    util.helper()',
+    '    add(1)',
+    '    let x = x()',
+    '    let (p, q) = pair()',
+    '    p.run()',
+    '    for i in list() { i.go() }',
+    '    for i in i.all() {}',
+    '    match m() { .Some(v) => v.go(), other => other.go() }',
+    '    if o() is .Ok(k) { k.go() }',
+    '    let h = { n => n.go() }',
+    '    let P { z, w: y } = make()',
+    '    z.go() + y.go() + P.new() + i.go()',
+    '    a',
+    '        .util.helper()',
+    '}',
+  ].join('\n')
+  expect(findCalls(src, 1, 16).map((c: any) => c.callee)).toEqual(['x', 'pair', 'list', 'i.all', 'm', '.Some', 'o', '.Ok', 'make', 'P.new', 'i.go', 'a.util.helper'])
+})
+
+test('postfix templates keep the meaning of the expression, and try is only for calls', () => {
+  const at = (code: string) => {
+    const t = postfixTarget(`namespace a\nfn f() {\n    ${code}.\n}\n`, 2, code.length + 5)!
+    return { expr: t.expr, items: Object.fromEntries(postfixItems(t.expr, '', t.standalone, t.kind, t.braced).map(i => [i.label, i.snippet])) }
+  }
+  for (const code of ['ready', 'f(x)', 'a.b', 'xs[0]', '!ready', '(a == b)', 'match c { _ => c }']) expect(at(code).items.not).toBe(`!${code.replace('}', '\\}')}$0`)
+  for (const code of ['a == b', 'a && b', 'x is .Some(_)']) expect(at(code).items.not).toBe(`!(${code})$0`)
+  // An assignment is not part of the expression.
+  expect(at('x = ready').expr).toBe('ready')
+  expect(at('x += a == b').expr).toBe('a == b')
+
+  expect(at('f(x)').items.try).toBe('try f(x)$0')
+  expect(at('a.b(1)').items.try).toBe('try a.b(1)$0')
+  expect(at('f<u64>(x)').items.try).toBe('try f<u64>(x)$0')
+  for (const code of ['x', 'a.b', 'xs[0]', 'a == b', 'f(x) + 1', '1', 'P { x: 1 }']) expect(at(code).items.try).toBeUndefined()
+
+  // A header cannot hold a struct literal or a trailing block outside brackets.
+  expect(at('P { x: 1 }.x == 1').items.if).toBe('if (P { x: 1 \\}.x == 1) {\n\t$0\n}')
+  expect(at('w() { true } == c').items.while).toBe('while (w() { true \\} == c) {\n\t$0\n}')
+  expect(at('P { x: 1 }').items.match).toBe('match (P { x: 1 \\}) {\n\t$0\n}')
+  for (const code of ['g(P { x: 1 })', '[P { x: 1 }].len()', 'match c { _ => c }']) expect(at(code).items.if).not.toStartWith('if (')
+
+  expect(at('true').items.dbg).toBe('dbg("\\${true}")$0')
+  expect(at('ready').items.dbg).toBe('dbg("\\$ready")$0')
 })
 
 test('readCallers handles both single-symbol and batched multi-symbol compiler output', () => {
