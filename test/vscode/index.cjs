@@ -131,6 +131,39 @@ exports.run = async () => {
       assert.deepEqual(await to(9), ['len'])
     } finally { fs.rmSync(calls.fsPath) }
   })
+  await step('outgoing calls include generic calls and trailing blocks', async () => {
+    const generic = vscode.Uri.file(path.join(process.env.BLOODIER_PROJECT, 'hello/generic.blood'))
+    fs.writeFileSync(generic.fsPath, 'namespace hello.generic\n\npub struct Crate { x: u64 }\n\npub fn Crate.make<T>(move x: T) -> T { x }\n\npub fn same<T>(move x: T) -> T { x }\n\npub fn other<T>(move x: T) -> T { x }\n\npub fn with<T>(body: |u64| -> T) -> T { body(1) }\n\npub fn all() -> u64 {\n    let a = same<u64>(1)\n    let b = hello.generic.other<u64>(a)\n    let c = Crate.make<u64>(b)\n    with<u64> { n => n + c }\n}\n')
+    try {
+      await vscode.workspace.openTextDocument(generic)
+      const [item] = await vscode.commands.executeCommand('vscode.prepareCallHierarchy', generic, new vscode.Position(12, 8))
+      const calls = await vscode.commands.executeCommand('vscode.provideOutgoingCalls', item)
+      assert.deepEqual(calls.map(c => c.to.name).sort(), ['make', 'other', 'same', 'with'])
+    } finally { fs.rmSync(generic.fsPath) }
+  })
+  await step('a script outside a project has Run and no Debug above main', async () => {
+    const script = vscode.Uri.file(path.join(path.dirname(process.env.BLOODIER_PROJECT), 'script.blood'))
+    fs.writeFileSync(script.fsPath, 'namespace script\npub fn main() {}\n')
+    await vscode.workspace.openTextDocument(script)
+    const commands = async () => (await vscode.commands.executeCommand('vscode.executeCodeLensProvider', script, 20)).map(l => l.command?.command)
+    const got = await until('lenses', async () => { const c = await commands(); return c.includes('bloodier.runMain') && c })
+    assert.ok(!got.includes('bloodier.debugMain'))
+  })
+  await step('LLDB shows str values of a debug build with the shipped summary', async () => {
+    const source = path.join(process.env.BLOODIER_PROJECT, 'hello/strs.blood'), program = path.join(path.dirname(process.env.BLOODIER_PROJECT), 'strs')
+    fs.writeFileSync(source, 'namespace hello.strs\n\nfn len(a: str, b: str) -> u64 {\n    a.len() + b.len()\n}\n\npub fn main() {\n    let long: str = "a text that is too long to be stored inline"\n    assert len("${long.len()}", long[2..6]) > 0\n}\n')
+    try {
+      const run = require('node:util').promisify(require('node:child_process').execFile)
+      const built = JSON.parse((await run('blood', ['--json', 'build', 'hello.strs.main', '--dev', '--symbols', '-o', program], { cwd: process.env.BLOODIER_PROJECT })).stdout)
+      assert.equal(built.ok, true)
+      const summary = path.join(vscode.extensions.getExtension('bloodier.bloodier').extensionPath, 'dist/blood_str.py')
+      // lldb exits with 1 when `frame variable` has nothing to show.
+      const { stdout, stderr } = await run('lldb', ['-b', '-o', `command script import "${summary}"`, '-o', 'breakpoint set -f strs.blood -l 4', '-o', 'run', '-o', 'frame variable', program]).catch(e => e)
+      assert.match(stdout, /stop reason = breakpoint/)
+      // Blood 0.0.19 gives a debugger no variables.
+      if (!/no variable information/.test(stderr)) assert.match(stdout, /a = "43"\n\(str\) b = "text"/)
+    } finally { fs.rmSync(source) }
+  })
   const lensesNow = () => vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri, 20)
   const referenceLens = (lenses, line) => lenses.find(x => x.command?.command === 'bloodier.showReferences' && x.range.start.line === line)
   await step('references CodeLens counts the uses it opens, and Debug lens appears above main', async () => {
