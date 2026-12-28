@@ -5,7 +5,7 @@ import { init, format, formatRanges, lineChanges } from '../src/formatter.mjs'
 // @ts-ignore plain JavaScript module
 import { findCalls, findName, findSymbols, indexFile, postfixTarget, selectionRanges } from '../src/symbols.mjs'
 import { firstLine, readLints, unusedLocal } from '../src/lints'
-import { arrange, complete, postfixItems, readCallers, readNames, resolveCall, useSpots } from '../src/names'
+import { arrange, complete, postfixItems, readCallers, readNames, resolveCall, shortSig, useSpots } from '../src/names'
 
 beforeAll(() => init('dist/web-tree-sitter.wasm', 'dist/tree-sitter-blood.wasm'))
 
@@ -79,6 +79,36 @@ test('completion follows paths, the namespace and the prelude', () => {
   expect(all).not.toContain('to')
   expect(new Set(all).size).toBe(all.length)
   expect(readNames('{"ok":false}')).toBeUndefined()
+})
+
+test('a signature names what it declares the same way on every compiler', () => {
+  // [full name, what 0.0.26 prints, what 0.0.25 prints], both as `map --sig` wrote them.
+  const both: [string, string, string][] = [
+    ['demo.greet', 'pub fn demo.greet() -> str', 'pub fn greet() -> str'],
+    ['demo.make', 'pub fn demo.make<T: std.Show>(demo: T, limit: u64 = LIMIT) -> Point', 'pub fn make<T: std.Show>(demo: T, limit: u64 = LIMIT) -> Point'],
+    ['demo.Point.norm', 'pub fn demo.Point.norm(p: Point) -> u64', 'pub fn Point.norm(p: Point) -> u64'],
+    ['demo.Pair', 'pub struct demo.Pair<T>', 'pub struct Pair<T>'],
+    ['demo.LIMIT', 'pub const demo.LIMIT: u64', 'pub const LIMIT: u64'],
+    ['demo.Small', 'pub type demo.Small = u64 where self < 10', 'pub type Small = u64 where self < 10'],
+    ['demo.Clock', 'pub service demo.Clock', 'pub service Clock'],
+    ['std.sim.ClockCtrl', 'pub shareable service std.sim.ClockCtrl', 'pub shareable service ClockCtrl'],
+    ['std.sim.SimClock', 'pub layer std.sim.SimClock: std.sys.Clock needs { ClockCtrl }', 'pub layer SimClock: std.sys.Clock needs { ClockCtrl }'],
+    ['std.u64.popcount', 'pub fn u64.popcount(x: u64) -> u64', 'pub fn u64.popcount(x: u64) -> u64'],
+    ['std.u64.MAX', 'pub const std.u64.MAX: u64', 'pub const std.u64.MAX: u64'],
+    ['std.Worklist.with_capacity', 'pub fn std.Worklist.with_capacity(cap: u64) -> std.Worklist', 'pub fn std.Worklist.with_capacity(cap: u64) -> std.Worklist'],
+  ]
+  for (const [name, now, before] of both) expect(shortSig(now, name)).toBe(shortSig(before, name))
+  expect(both.map(([name, now]) => shortSig(now, name))).toEqual([
+    'pub fn greet() -> str', 'pub fn make<T: std.Show>(demo: T, limit: u64 = LIMIT) -> Point', 'pub fn Point.norm(p: Point) -> u64',
+    'pub struct Pair<T>', 'pub const LIMIT: u64', 'pub type Small = u64 where self < 10', 'pub service Clock', 'pub shareable service ClockCtrl',
+    'pub layer SimClock: std.sys.Clock needs { ClockCtrl }', 'pub fn u64.popcount(x: u64) -> u64', 'pub const u64.MAX: u64',
+    'pub fn Worklist.with_capacity(cap: u64) -> std.Worklist',
+  ])
+  // Left as it is: a raw name, and anything that does not declare that name.
+  expect(shortSig('pub fn r#match(r#type: u64) -> u64', 'demo.match')).toBe('pub fn r#match(r#type: u64) -> u64')
+  expect(shortSig('impl Area for demo.Point', 'demo.Area_for_Point')).toBe('impl Area for demo.Point')
+  expect(shortSig('pub fn other.greet() -> str', 'demo.greet')).toBe('pub fn other.greet() -> str')
+  expect(readNames(JSON.stringify({ sigs: [{ name: 'demo.greet', kind: 'fn', sig: 'pub fn demo.greet() -> str' }] }))![0].sig).toBe('pub fn greet() -> str')
 })
 
 test('problem matchers read what the compiler prints', () => {
@@ -280,4 +310,11 @@ test('outgoing calls include generic calls and trailing blocks, without type arg
   expect(got.map((c: any) => c.callee)).toEqual(['g', 'ns.g', 'Type.make', 'Box.new', 'w', 'ns.w', 'w', 'ns.w', 'r', 'r'])
   expect(got.map((c: any) => c.word)).toEqual(['g', 'g', 'make', 'new', 'w', 'w', 'w', 'w', 'r', 'r'])
   expect(got[2].at).toEqual({ line: 4, start: 9, end: 13 })
+})
+
+test('calls inside a trailing closure and after let assert are found', () => {
+  const src = 'namespace a\nfn f(x: u64) {\n    let assert .Some(y) = find(x)\n    let r = fold(y) |acc: u64| step(acc)\n    let v = run(worker<u64>)\n}\n'
+  expect(findCalls(src, 1, 5).map((c: any) => c.callee)).toEqual(['.Some', 'find', 'fold', 'step', 'run'])
+  expect(findName(src, 'step')).toEqual([{ line: 3, start: 31, end: 35 }])
+  expect(findName(src, 'worker')).toHaveLength(1)
 })

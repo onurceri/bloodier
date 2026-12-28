@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Works with Blood 0.0.26, and still with 0.0.19 and 0.0.25. The grammar now comes from 0.0.26.
+- Formats `let assert`, a typed closure after a call (`fold(a) |x: u64| x + 1`) and type arguments on a value (`Option.None<u64>`), which left the file unchanged before.
+- Completion shows `pub fn add(...)` on every version. Blood 0.0.26 writes the namespace into the name.
+
 ## 0.5.0
 
 - **Run Tests That Reach This Function** in the right-click menu and the Command Palette runs only the tests that call the function at the cursor, directly or through other functions.

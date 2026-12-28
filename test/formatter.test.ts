@@ -55,6 +55,31 @@ describe('layout', () => {
   })
 })
 
+describe('Blood 0.0.26 syntax', () => {
+  const formats = (input: string, want: string) => {
+    expect(format(body(input))).toBe(body(want))
+    expect(format(body(want))).toBe(body(want))
+  }
+  test('let assert', () => {
+    formats('let   assert .Some(x)=f();', '    let assert .Some(x) = f()')
+    formats('let assert .Ok(v): Result<u64, str> = f()', '    let assert .Ok(v): Result<u64, str> = f()')
+    formats('let assert = 1', '    let assert = 1')
+  })
+  test('a typed closure after a call', () => {
+    formats('let r = fold(a)|x:u64|x+1', '    let r = fold(a) |x: u64| x + 1')
+    formats('let r = fold<u64>(a) |x: u64,y| -> u64 { x+y }', '    let r = fold<u64>(a) |x: u64, y| -> u64 { x + y }')
+    formats('let r = fold(a) |acc: u64| {\nlet y = acc\ny + 1\n}', '    let r = fold(a) |acc: u64| {\n        let y = acc\n        y + 1\n    }')
+  })
+  test('a closure on its own line stays its own statement', () => {
+    formats('setup();\n|x: u64| x + 1', '    setup();\n    |x: u64| x + 1')
+    formats('setup()\n|x: u64| x + 1', '    setup()\n    |x: u64| x + 1')
+  })
+  test('type arguments on a value', () => {
+    formats('let x = Option.None<u64>;\nlet v = f(worker<u64>,2)', '    let x = Option.None<u64>\n    let v = f(worker<u64>, 2)')
+    formats('let v = [worker<u64>, worker<Vec<u64>>]', '    let v = [worker<u64>, worker<Vec<u64>>]')
+  })
+})
+
 describe('meaning', () => {
   test('a tagged string keeps its tag attached', () => {
     expect(format(body('let q = sql"SELECT $x"'))).toContain('sql"SELECT $x"')

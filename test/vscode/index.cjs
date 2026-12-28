@@ -218,15 +218,18 @@ exports.run = async () => {
   })
   await step('completion knows the project and std, with documentation', async () => {
     await view.edit(e => e.insert(new vscode.Position(11, 0), '    std.json.\n'))
-    const items = await until('std names', async () => { const i = await labels(new vscode.Position(11, 13), '.'); return i.some(x => x.label === 'encode') && i })
-    assert.ok(!items.some(x => x.label === 'match'))
-    const own = await until('project names', async () => { const i = await labels(new vscode.Position(10, 4), undefined, 5); return i.find(x => x.label === 'add')?.detail && i })
-    for (const n of ['add', 'Point', 'std', 'left', 'match']) assert.ok(own.some(x => x.label === n), n)
-    const add = own.find(x => x.label === 'add')
-    assert.match(add.detail, /pub fn add/)
-    assert.match(String(add.documentation?.value), /Adds/)
-    await set(MAIN)
-    await doc.save()
+    try {
+      const items = await until('std names', async () => { const i = await labels(new vscode.Position(11, 13), '.'); return i.some(x => x.label === 'encode') && i })
+      assert.ok(!items.some(x => x.label === 'match'))
+      const own = await until('project names', async () => { const i = await labels(new vscode.Position(10, 4), undefined, 5); return i.find(x => x.label === 'add')?.detail && i })
+      for (const n of ['add', 'Point', 'std', 'left', 'match']) assert.ok(own.some(x => x.label === n), n)
+      const add = own.find(x => x.label === 'add')
+      assert.match(add.detail, /^pub fn add\(/)
+      assert.match(String(add.documentation?.value), /Adds/)
+    } finally {
+      await set(MAIN)
+      await doc.save()
+    }
   })
   await step('quick fixes: mark as unused, and the compiler\'s own fix', async () => {
     await until('three lints', () => lints().length === 3)
