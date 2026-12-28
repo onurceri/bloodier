@@ -15,7 +15,24 @@ export function readNames(text: string, publicOnly = false): Known[] | undefined
   if (!Array.isArray(json?.sigs)) return undefined
   return json.sigs
     .filter((s: any) => s.kind !== 'impl' && s.kind !== 'test' && (!publicOnly || /^pub /.test(s.sig)))
-    .map((s: any): Known => ({ name: String(s.name).replace(/r#/g, ''), kind: s.kind, sig: String(s.sig), file: s.file ? String(s.file) : undefined }))
+    .map((s: any): Known => {
+      const name = String(s.name).replace(/r#/g, '')
+      return { name, kind: s.kind, sig: shortSig(String(s.sig), name), file: s.file ? String(s.file) : undefined }
+    })
+}
+
+/**
+ * Blood 0.0.26 declares `pub fn hello.add(..)` where older versions write `pub fn add(..)`. Cuts the namespace
+ * off the declared name, and only there; a type in front of the name stays, as in `Point.norm`.
+ */
+export function shortSig(sig: string, name: string): string {
+  return sig.replace(/^((?:\w+ )*(?:fn|struct|enum|trait|service|layer|type|const) )([\w.#]+)/, (whole, head: string, declared: string) => {
+    if (declared.replace(/r#/g, '') !== name) return whole
+    const parts = declared.split('.')
+    // Types start with a capital, except the built-in ones.
+    const type = parts.findIndex(p => /^(r#)?[A-Z]/.test(p) || p === 'buf' || SCALARS.includes(p))
+    return head + parts.slice(type).join('.')
+  })
 }
 
 /** Reads single- or multi-symbol `blood --json show --callers` output into a map by target name. */

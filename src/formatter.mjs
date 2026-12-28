@@ -349,6 +349,8 @@ function render(src, width, keepSemi) {
         const p = kids[i - 1]
         const fs = first(k).s
         const plain = n.type === 'source_file' || p.type === 'attribute' || isC(p) && !cont || lead(first(k)) && first(k).end === P.leaves[first(k).i + 1]?.start || fs === 'else' || fs === 'catch' || (k.type === 'block') || fs === '{'
+          // The compiler reads a closure on a line of its own as the next statement, not as an argument of the call.
+          || k.type === 'closure' && n.type === 'call_block_expr'
         if ((nl && !plain || g === line) && chain && !cont) { cont = [g, d]; out.push(indent(cont)); out = cont }
         else if (nl && !plain && !chain) out.push(indent([g, d]))
         else out.push(g, d)

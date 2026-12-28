@@ -10,7 +10,7 @@ It also runs your tests from the editor and shows each failure on the line that 
 
 ![The Test Explorer with passing tests and one failure shown next to its assert](images/test-explorer.png)
 
-> Bloodier is a community project, not made or endorsed by the Blood team. Blood is pre-alpha and changes often. This version was tested with Blood 0.0.19 and 0.0.25.
+> Bloodier is a community project, not made or endorsed by the Blood team. Blood is pre-alpha and changes often. This version was tested with Blood 0.0.19, 0.0.25 and 0.0.26.
 
 ## Features
 
@@ -40,7 +40,7 @@ It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/ite
 ## Use
 
 - **Format a file:** run **Format Document** (`Shift+Option+F` on macOS, `Shift+Alt+F` on Windows).
-- **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files. It needs a Blood project, not a single script. On the last line of `main`, press Continue (`F5`) rather than Step Over, because stepping past it shows machine code that has no source. With Blood 0.0.25, `str` values show their text, or `<not available>` once Blood has freed them; 0.0.19 gives the debugger no variables.
+- **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files. It needs a Blood project, not a single script. On the last line of `main`, press Continue (`F5`) rather than Step Over, because stepping past it shows machine code that has no source. With Blood 0.0.25 and 0.0.26, `str` values show their text, or `<not available>` once Blood has freed them; 0.0.19 gives the debugger no variables.
 - **Run with arguments:** click **Run with Arguments…** above `main` and type them as in a terminal, such as `check --json`. The last ones are remembered.
 - **Install or update Blood:** run **Blood: Install / Update Compiler** to download the latest release, verify its SHA-256 checksum, and install it to `~/.blood`. If `bloodier.compilerPath` or a `blood` on your PATH still wins over the new one, the message says which.
 - **Build:** **Run Build Task** (`Cmd+Shift+B` or `Ctrl+Shift+B`) offers Check and Build. Errors in files you don't have open are listed in the Problems view too.
@@ -74,11 +74,11 @@ Bloodier reads its own output back before touching your file. The code structure
 
 We tested this on the Blood repository:
 
-| | v0.0.19 | v0.0.25 |
-|---|---:|---:|
-| Files formatted | 5,752 of 5,764 | 6,228 of 6,248 |
-| Left unchanged | 12 | 20 |
-| Tests run on the formatted code, from 12 packages, all passed | 2,124 | 2,140 |
+| | v0.0.19 | v0.0.25 | v0.0.26 |
+|---|---:|---:|---:|
+| Files formatted | 5,755 of 5,764 | 6,236 of 6,248 | 6,539 of 6,553 |
+| Left unchanged | 9 | 12 | 14 |
+| Tests run on the formatted code, from 12 packages, all passed | 2,124 | 2,140 | 2,239 |
 
 Formatting a second time changed nothing, and the compiler of the same version checked the formatted repository without errors.
 
