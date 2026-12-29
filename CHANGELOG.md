@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 - Works with Blood 0.0.26, and still with 0.0.19 and 0.0.25. The grammar now comes from 0.0.26.
 - Formats `let assert`, a typed closure after a call (`fold(a) |x: u64| x + 1`) and type arguments on a value (`Option.None<u64>`), which left the file unchanged before.
