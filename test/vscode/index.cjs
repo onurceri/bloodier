@@ -36,7 +36,9 @@ exports.run = async () => {
   const view = await vscode.window.showTextDocument(doc)
   const set = text => view.edit(e => e.replace(new vscode.Range(0, 0, doc.lineCount, 0), text))
   const parts = { editor, language, tests }
+  const compiler = () => vscode.workspace.getConfiguration('bloodier').get('compilerPath'), chosen = compiler()
   await parts[process.env.BLOODIER_PART]()
+  if (!chosen || compiler() !== chosen) fs.appendFileSync(process.env.BLOODIER_RESULT, `FAIL the compiler changed during the checks: ${chosen} -> ${compiler()}\n`)
   fs.appendFileSync(process.env.BLOODIER_RESULT, 'done\n')
 
   async function editor() {
@@ -177,9 +179,8 @@ exports.run = async () => {
   await step('references CodeLens does not ask the compiler while typing, and knows no count for a new name', async () => {
     // A compiler that writes down what it was asked.
     const dir = path.dirname(process.env.BLOODIER_PROJECT), log = path.join(dir, 'asked.txt'), wrapper = path.join(dir, 'blood-wrapper')
-    const real = process.env.PATH.split(':').map(d => path.join(d, 'blood')).find(f => fs.existsSync(f))
+    const settings = vscode.workspace.getConfiguration('bloodier'), real = settings.get('compilerPath')
     fs.writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 })
-    const settings = vscode.workspace.getConfiguration('bloodier')
     const asked = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(l => l.includes('show --callers')).length : 0
     const pause = () => new Promise(r => setTimeout(r, 1500))
     try {
@@ -203,7 +204,7 @@ exports.run = async () => {
       await doc.save()
       await until('the count of the saved function', async () => referenceLens(await lensesNow(), fresh)?.command.title === '0 references')
     } finally {
-      await settings.update('compilerPath', undefined, vscode.ConfigurationTarget.Global)
+      await settings.update('compilerPath', real, vscode.ConfigurationTarget.Global)
       await set(MAIN)
       await doc.save()
     }

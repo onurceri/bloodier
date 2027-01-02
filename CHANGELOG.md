@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+- Works with Blood 0.0.27 to 0.0.30, and still with 0.0.19, 0.0.25 and 0.0.26. The grammar now comes from 0.0.30.
+- Formats tagged strings in match arms and inside each other (`html"${html"…"}"`), and tests with `${` in their name, which left the file unchanged before.
+- A project can pin an older Blood version that a newer compiler does not switch to on its own. Completion, references and lints then stopped without a word. Bloodier now says so, and **Use Blood … Here** runs the pinned version in that project if it is installed.
+
 ## 0.5.1
 
 - Works with Blood 0.0.26, and still with 0.0.19 and 0.0.25. The grammar now comes from 0.0.26.

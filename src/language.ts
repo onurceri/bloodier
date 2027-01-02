@@ -10,6 +10,8 @@ export type Options = {
   log: vscode.LogOutputChannel
   /** The compiler, when there is one and the workspace is trusted. */
   compiler: () => string | undefined
+  /** What to add to the environment of the compiler in this project. */
+  env: (root: string) => Promise<Record<string, string> | undefined>
   /** Fires when the compiler or its settings may have changed. */
   onCompiler: vscode.Event<void>
 }
@@ -22,10 +24,10 @@ const find = (path: string, root: string) => { const f = locate(path, root, fold
 const range = (s: { line: number; start: number; end: number }) => new vscode.Range(s.line, s.start, s.line, s.end)
 
 /** Asks the compiler; undefined when it is missing or fails to start. */
-async function ask({ compiler, log }: Options, args: string[], root: string, signal?: AbortSignal): Promise<string | undefined> {
+async function ask({ compiler, env, log }: Options, args: string[], root: string, signal?: AbortSignal): Promise<string | undefined> {
   const command = compiler()
   if (!command) return
-  try { return (await capture(command, ['--json', ...args], root, signal)).out } catch (e) { log.warn(`blood ${args[0]}: ${e}`) }
+  try { return (await capture(command, ['--json', ...args], root, signal, await env(root))).out } catch (e) { log.warn(`blood ${args[0]}: ${e}`) }
 }
 function until(token: vscode.CancellationToken): AbortSignal {
   const c = new AbortController()
@@ -126,7 +128,6 @@ export function registerLints(options: Options): vscode.Disposable {
     },
   }
   const lintOpen = () => { for (const e of vscode.window.visibleTextEditors) void lint(e.document) }
-  lintOpen()
   return vscode.Disposable.from(
     shown,
     vscode.languages.registerCodeActionsProvider(BLOOD, actions, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
@@ -136,7 +137,7 @@ export function registerLints(options: Options): vscode.Disposable {
     vscode.workspace.onDidChangeTextDocument(e => { if (isBlood(e.document) && !e.document.isDirty && e.contentChanges.length) void lint(e.document) }),
     vscode.window.onDidChangeActiveTextEditor(e => { if (e && !shown.has(e.document.uri)) void lint(e.document) }),
     vscode.workspace.onDidCloseTextDocument(d => { running.get(d.uri.toString())?.abort(); shown.delete(d.uri) }),
-    vscode.workspace.onDidGrantWorkspaceTrust(lintOpen),
+    options.onCompiler(lintOpen), // also fires at the start and when the workspace becomes trusted
     vscode.workspace.onDidChangeConfiguration(e => {
       if (!e.affectsConfiguration('bloodier.lintOnSave')) return
       if (enabled()) lintOpen(); else shown.clear()
@@ -424,7 +425,6 @@ export function registerCompletion(options: Options): vscode.Disposable {
     })().finally(() => { p.loading = undefined })
   }
   const warm = (d?: vscode.TextDocument) => { const root = d && isBlood(d) && rootOf(d.uri); if (root) void load(root) }
-  warm(vscode.window.activeTextEditor?.document)
 
   class Item extends vscode.CompletionItem {
     constructor(readonly entry: Entry, readonly root: string | undefined) {
@@ -474,12 +474,11 @@ export function registerCompletion(options: Options): vscode.Disposable {
   return vscode.Disposable.from(
     vscode.languages.registerCompletionItemProvider(BLOOD, provider, '.'),
     vscode.window.onDidChangeActiveTextEditor(e => warm(e?.document)),
-    vscode.workspace.onDidGrantWorkspaceTrust(() => warm(vscode.window.activeTextEditor?.document)),
     vscode.workspace.onDidSaveTextDocument(d => {
       const root = isBlood(d) && rootOf(d.uri), p = root && projects.get(root)
       if (p) { p.stale = true; void load(root) }
     }),
-    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('bloodier.compilerPath')) projects.clear() }),
+    options.onCompiler(() => { projects.clear(); warm(vscode.window.activeTextEditor?.document) }),
   )
 }
 

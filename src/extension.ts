@@ -1,24 +1,30 @@
 import { mkdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import * as vscode from 'vscode'
 import { LanguageClient } from 'vscode-languageclient/node'
-import { capture, findCompiler, otherCompiler, projectRoot, splitArguments } from './compiler'
+import { capture, findCompiler, otherCompiler, pinRoot, projectRoot, splitArguments } from './compiler'
 import { buildFailure, debugArguments, debugBinary, launchConfig } from './debug'
 import { Engine, type Lines } from './engine'
 import { compareVersions, fetchLatestRelease, installRelease, parseVersion, platformAsset } from './installer'
 import { isMain, registerCallHierarchy, registerCompletion, registerLints, registerReferences, registerReferencesLens, registerRunLens, registerSelectionRanges } from './language'
 import { registerTests } from './testing'
+import { Toolchains, type Refusal } from './toolchains'
 
 const OFFICIAL = 'anomalyco.blood'
 const CODELLDB = 'vadimcn.vscode-lldb'
 let client: LanguageClient | undefined
 let log: vscode.LogOutputChannel
 let status: vscode.LanguageStatusItem
+let toolchains: Toolchains
+/** The Blood version the user chose for a project, by its folder. */
+let choices: vscode.Memento
 const compilerChanged = new vscode.EventEmitter<void>()
 // A program that is being built or debugged is not built over.
 const building = new Set<string>()
 const sessions = new Set<vscode.DebugSession>()
+// Projects the user was told about since the compiler was last restarted by hand.
+const told = new Set<string>()
 
 const config = () => vscode.workspace.getConfiguration('bloodier')
 const compiler = () => findCompiler(config().get('compilerPath', ''), process.env.PATH, homedir())
@@ -61,7 +67,7 @@ async function stopServer() {
 }
 
 /** Shows in the language status menu which compiler is in use. */
-async function showCompiler(command: string | undefined) {
+async function showCompiler(command: string | undefined, env?: Record<string, string>) {
   status.severity = command ? vscode.LanguageStatusSeverity.Information : vscode.LanguageStatusSeverity.Warning
   status.command = command
     ? { title: 'Restart Server', command: 'bloodier.restartServer' }
@@ -70,19 +76,58 @@ async function showCompiler(command: string | undefined) {
   status.detail = command ?? (vscode.workspace.isTrusted ? 'formatting and highlighting only' : 'this workspace is not trusted')
   if (!command) return
   try {
-    const version = /blood (\d\S*)/.exec((await capture(command, ['--version'], homedir())).out)?.[1]
+    const version = /blood (\d\S*)/.exec((await capture(command, ['--version'], homedir(), undefined, env)).out)?.[1]
     if (version && status.detail === command) status.text = `Blood ${version}`
   } catch (e) { log.warn(`blood --version: ${e}`) }
 }
 
+/** What to add to the compiler's environment in this project. Packages of one workspace share its pin and the user's choice. */
+const env = (root: string) => toolchains.env(pinRoot(root, vscode.workspace.getWorkspaceFolder(vscode.Uri.file(root))?.uri.fsPath ?? root))
+
+const CHOICES = 'toolchains'
+const chosen = () => choices.get<Record<string, string>>(CHOICES, {})
+
+/** One server works for the whole window, so a version chosen for a project in it applies to the server too. */
+async function serverEnv() {
+  for (const root of Object.keys(chosen())) {
+    const env = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(root)) && await toolchains.env(root)
+    if (env) return env
+  }
+}
+
+/** Tells the user, once for each project, that its pinned Blood version stops the compiler, and offers that version. */
+async function pinRefused(root: string, { version, reason, installed }: Refusal) {
+  const key = JSON.stringify([root, version, installed])
+  if (told.has(key)) return
+  told.add(key)
+  log.warn(`${root}: ${reason}`)
+  const use = `Use Blood ${version} Here`, details = 'Show Details'
+  const text = `${basename(root)} pins Blood ${version}, and your Blood compiler does not switch to it on its own. So completion, references, lints and tests do not work in this project.`
+  const pick = installed
+    ? await vscode.window.showWarningMessage(`${text} Blood ${version} is installed. Use it if you trust this project.`, use, details)
+    : await vscode.window.showWarningMessage(`${text} Blood ${version} is not installed.`, details)
+  if (pick === details) log.show()
+  if (pick === use) await useToolchain(root, version)
+}
+
+async function useToolchain(root: string, version: string) {
+  await choices.update(CHOICES, { ...chosen(), [root]: version })
+  await startServer()
+}
+
+let starts = 0
 async function startServer() {
+  const turn = ++starts
   await stopServer()
+  toolchains.clear()
   compilerChanged.fire()
-  const command = trustedCompiler()
-  void showCompiler(command)
+  const command = trustedCompiler(), env = await serverEnv()
+  if (turn !== starts) return // a later start takes over
+  void showCompiler(command, env)
   if (!vscode.workspace.isTrusted || !serverWanted()) return
   if (!command) { log.info('No blood compiler found: formatting and highlighting only.'); return }
-  const c = new LanguageClient('bloodier', 'Blood Language Server', { command, args: ['lsp'] }, {
+  // The client passes `env` on as the whole environment.
+  const c = new LanguageClient('bloodier', 'Blood Language Server', { command, args: ['lsp'], options: { env: { ...process.env, ...env } } }, {
     documentSelector: [{ language: 'blood', scheme: 'file' }],
   })
   client = c
@@ -102,9 +147,9 @@ async function requireCompiler(): Promise<string | undefined> {
 
 const VERBS = ['run', 'test', 'check', 'build', 'lint']
 
-function bloodTask(command: string, args: string[], cwd: string, definition: vscode.TaskDefinition = { type: 'blood', command: args[0] }): vscode.Task {
+function bloodTask(command: string, args: string[], cwd: string, env?: Record<string, string>, definition: vscode.TaskDefinition = { type: 'blood', command: args[0] }): vscode.Task {
   const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(cwd)) ?? vscode.TaskScope.Workspace
-  const task = new vscode.Task(definition, folder, `blood ${args[0]}`, 'Bloodier', new vscode.ProcessExecution(command, args, { cwd }), ['$blood', '$blood-lint'])
+  const task = new vscode.Task(definition, folder, `blood ${args[0]}`, 'Bloodier', new vscode.ProcessExecution(command, args, { cwd, env }), ['$blood', '$blood-lint'])
   task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, clear: true }
   if (args[0] === 'check' || args[0] === 'build') task.group = vscode.TaskGroup.Build
   if (args[0] === 'test') task.group = vscode.TaskGroup.Test
@@ -113,7 +158,7 @@ function bloodTask(command: string, args: string[], cwd: string, definition: vsc
 
 async function runInTerminal(args: string[], cwd: string) {
   const command = await requireCompiler()
-  if (command) await vscode.tasks.executeTask(bloodTask(command, args, cwd))
+  if (command) await vscode.tasks.executeTask(bloodTask(command, args, cwd, await env(cwd)))
 }
 
 /** The project of the file being edited, else the first folder. */
@@ -127,15 +172,17 @@ function currentProject() {
 
 /** `Blood: Check` and friends, for `tasks.json` and for Run Build Task. */
 const taskProvider: vscode.TaskProvider = {
-  provideTasks() {
+  async provideTasks() {
     const command = trustedCompiler(), { cwd } = currentProject()
-    return command && cwd ? VERBS.map(v => bloodTask(command, [v], cwd)) : []
+    if (!command || !cwd) return []
+    const added = await env(cwd)
+    return VERBS.map(v => bloodTask(command, [v], cwd, added))
   },
-  resolveTask({ definition }) {
+  async resolveTask({ definition }) {
     const command = trustedCompiler(), { cwd } = currentProject()
     if (!command || !cwd || !VERBS.includes(definition.command)) return
     const args = Array.isArray(definition.args) ? definition.args.map(String) : []
-    return bloodTask(command, [definition.command, ...args], cwd, definition)
+    return bloodTask(command, [definition.command, ...args], cwd, await env(cwd), definition)
   },
 }
 
@@ -219,7 +266,7 @@ function debugBuildSucceeds(command: string, args: string[], root: string) {
     const abort = new AbortController()
     token.onCancellationRequested(() => abort.abort())
     try {
-      const { out, err } = await capture(command, args, root, abort.signal)
+      const { out, err } = await capture(command, args, root, abort.signal, await env(root))
       if (abort.signal.aborted) return false
       const failure = buildFailure(out, err)
       if (!failure) return true
@@ -286,11 +333,16 @@ export async function activate(context: vscode.ExtensionContext) {
   const engine = new Engine(join(context.extensionPath, 'dist'))
   status = vscode.languages.createLanguageStatusItem('bloodier.compiler', { language: 'blood' })
   status.name = 'Blood Compiler'
+  choices = context.workspaceState
+  toolchains = new Toolchains({ compiler: trustedCompiler, chosen: root => chosen()[root], refused: (root, refusal) => void pinRefused(root, refusal) })
+  const manifests = vscode.workspace.createFileSystemWatcher('**/{workspace,package}.blood')
+  const onManifest = async () => { if (await toolchains.recheck()) await startServer() }
   const formatter = formattingProvider(engine)
-  const options = { engine, log, compiler: trustedCompiler, onCompiler: compilerChanged.event }
+  const options = { engine, log, compiler: trustedCompiler, env, onCompiler: compilerChanged.event }
   const summaries = context.asAbsolutePath(join('dist', 'blood_str.py'))
   context.subscriptions.push(
     log, engine, status,
+    manifests, manifests.onDidChange(onManifest), manifests.onDidCreate(onManifest), manifests.onDidDelete(onManifest),
     vscode.languages.registerDocumentFormattingEditProvider({ language: 'blood' }, formatter),
     vscode.languages.registerDocumentRangeFormattingEditProvider({ language: 'blood' }, formatter),
     registerLints(options), registerReferences(options), registerCallHierarchy(options), registerReferencesLens(options),
@@ -304,8 +356,8 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.debug.onDidTerminateDebugSession(s => sessions.delete(s)),
     vscode.commands.registerCommand('bloodier.updateCompiler', updateCompiler),
     ...VERBS.map(v => vscode.commands.registerCommand(`bloodier.${v}`, () => runVerb(v))),
-    registerTests({ engine, log, compiler: requireCompiler, runInTerminal }),
-    vscode.commands.registerCommand('bloodier.restartServer', startServer),
+    registerTests({ engine, log, compiler: requireCompiler, env, runInTerminal }),
+    vscode.commands.registerCommand('bloodier.restartServer', () => { told.clear(); return startServer() }),
     vscode.workspace.onDidGrantWorkspaceTrust(startServer),
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('bloodier.compilerPath') || e.affectsConfiguration('bloodier.languageServer')) void startServer()

@@ -10,13 +10,15 @@ type Options = {
   log: vscode.LogOutputChannel
   /** The compiler, or undefined after telling the user what is missing. */
   compiler: () => Promise<string | undefined>
+  /** What to add to the environment of the compiler in this project. */
+  env: (root: string) => Promise<Record<string, string> | undefined>
   runInTerminal: (args: string[], cwd: string) => Promise<void>
 }
 const FILES = '**/*.blood'
 const IGNORED = '**/{.blood,node_modules}/**'
 const MAX_NAMES = 200 // keeps the command line short
 
-export function registerTests({ engine, log, compiler, runInTerminal }: Options): vscode.Disposable {
+export function registerTests({ engine, log, compiler, env, runInTerminal }: Options): vscode.Disposable {
   const controller = vscode.tests.createTestController('bloodier', 'Blood')
   const data = new WeakMap<vscode.TestItem, Data>()
   const replays = new Map<string, { args: string[]; cwd: string }>()
@@ -103,7 +105,7 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
           for (const n of batch) run.started(items.get(n)!)
           let report: Report | undefined, trouble = ''
           try {
-            const { out, err } = await capture(command, ['--json', 'test', ...flags, ...batch], root, abort.signal)
+            const { out, err } = await capture(command, ['--json', 'test', ...flags, ...batch], root, abort.signal, await env(root))
             report = readReport(out)
             trouble = (report?.problems.join('\n\n') || err || out).trim()
           } catch (e) { trouble = String(e) }
@@ -146,7 +148,7 @@ export function registerTests({ engine, log, compiler, runInTerminal }: Options)
       token.onCancellationRequested(() => abort.abort())
       let out = '', err = ''
       // --all-reaching: without it the compiler refuses a list of more than 500 tests.
-      try { ({ out, err } = await capture(command, ['--json', 'test', '--list', '--all-reaching', fn.name], root, abort.signal)) } catch (e) { err = String(e) }
+      try { ({ out, err } = await capture(command, ['--json', 'test', '--list', '--all-reaching', fn.name], root, abort.signal, await env(root))) } catch (e) { err = String(e) }
       if (token.isCancellationRequested) return
       await scanAll()
       return readListing(out) ?? { names: [], problems: [(err || out).trim() || 'The compiler printed nothing.'] }

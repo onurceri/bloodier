@@ -2,7 +2,7 @@
   "name": "bloodier",
   "displayName": "Bloodier: Blood Formatter & Language Support",
   "description": "Code formatter, Test Explorer, completion, find references, lints and compiler errors for the Blood language. Community project, not official.",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "publisher": "bloodier",
   "license": "MIT",
   "private": true,
