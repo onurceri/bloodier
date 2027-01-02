@@ -136,7 +136,7 @@ cd bloodier
 bun install
 bun run test      # build, type-check and unit tests
 bun run package   # build the .vsix
-bun run test:vscode   # package, then check it inside VS Code (macOS, needs blood)
+bun run test:vscode   # package, then check it inside VS Code (macOS, needs blood; BLOOD=/path/to/blood picks another one)
 ```
 
 The formatter is in `src/formatter.mjs`. It reads code with Blood's own Tree-sitter grammar and lays it out with Prettier's printing engine.
