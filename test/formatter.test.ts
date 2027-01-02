@@ -6,6 +6,26 @@ import { init, format } from '../src/formatter.mjs'
 beforeAll(() => init('dist/web-tree-sitter.wasm', 'dist/tree-sitter-blood.wasm'))
 const body = (s: string) => `fn f() {\n${s}\n}\n`
 
+describe('Blood 0.0.27 to 0.0.30', () => {
+  test('default values in service operations, and @sealed', () => {
+    expect(format('pub service S {\n    fn  go(x:u64=1, o: Option<u64> = .None)->u64 fails { E }\n}\n\n@sealed\npub struct T { a:u64 }\n'))
+      .toBe('pub service S {\n    fn go(x: u64 = 1, o: Option<u64> = .None) -> u64 fails { E }\n}\n\n@sealed\npub struct T { a: u64 }\n')
+  })
+  test('tagged strings stay one literal', () => {
+    expect(format(body('let q=sql"a ${ x }"\nlet r = a.b.sql"y"\nlet s = sql "z"'))).toBe(body('    let q = sql"a ${ x }"\n    let r = a.b.sql"y"\n    let s = sql "z"'))
+  })
+  test('a tagged string inside another one', () => {
+    expect(format(body('let n=html"<div>${html"<em>${"a<b"}</em>"}</div>"'))).toBe(body('    let n = html"<div>${html"<em>${"a<b"}</em>"}</div>"'))
+  })
+  test('${ in a test name is text', () => {
+    expect(format('test "wraps in ${...} and $x" { a( 1 ) }')).toBe('test "wraps in ${...} and $x" { a(1) }\n')
+  })
+  test('tagged strings in match arms', () => {
+    const text = body('    let q = match f {\n        .All => sql"SELECT a, b",\n        .One => sql"SELECT c",\n    }')
+    expect(format(text)).toBe(text)
+  })
+})
+
 describe('layout', () => {
   test('spacing, signatures and one-line blocks', () => {
     expect(format('pub fn   add( a:u64,b : u64 )->u64{ a+b }')).toBe('pub fn add(a: u64, b: u64) -> u64 { a + b }\n')

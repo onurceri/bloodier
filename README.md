@@ -10,7 +10,7 @@ It also runs your tests from the editor and shows each failure on the line that 
 
 ![The Test Explorer with passing tests and one failure shown next to its assert](images/test-explorer.png)
 
-> Bloodier is a community project, not made or endorsed by the Blood team. Blood is pre-alpha and changes often. This version was tested with Blood 0.0.19, 0.0.25 and 0.0.26.
+> Bloodier is a community project, not made or endorsed by the Blood team. Blood is pre-alpha and changes often. This version was tested with Blood 0.0.19, 0.0.25, 0.0.26 and 0.0.30.
 
 ## Features
 
@@ -43,6 +43,7 @@ It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/ite
 - **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files. It needs a Blood project, not a single script. On the last line of `main`, press Continue (`F5`) rather than Step Over, because stepping past it shows machine code that has no source. With Blood 0.0.25 and 0.0.26, `str` values show their text, or `<not available>` once Blood has freed them; 0.0.19 gives the debugger no variables.
 - **Run with arguments:** click **Run with Arguments…** above `main` and type them as in a terminal, such as `check --json`. The last ones are remembered.
 - **Install or update Blood:** run **Blood: Install / Update Compiler** to download the latest release, verify its SHA-256 checksum, and install it to `~/.blood`. If `bloodier.compilerPath` or a `blood` on your PATH still wins over the new one, the message says which.
+- **Work on a project that pins an older Blood:** a manifest can name its version, such as `toolchain: "0.0.26"`, and a newer compiler may refuse to switch to it. Bloodier then offers **Use Blood 0.0.26 Here** if that version is installed. Your choice holds for this project until its pin changes. To see the offer again, run **Blood: Restart Language Server**.
 - **Build:** **Run Build Task** (`Cmd+Shift+B` or `Ctrl+Shift+B`) offers Check and Build. Errors in files you don't have open are listed in the Problems view too.
 - **Fix a lint:** put the cursor on it and open the quick fixes, or run **Blood: Fix Lints in File**. This saves the file first.
 - **Run a test:** click the play icon next to it, or open the **Testing** view to run a file or the whole project.
@@ -74,11 +75,13 @@ Bloodier reads its own output back before touching your file. The code structure
 
 We tested this on the Blood repository:
 
-| | v0.0.19 | v0.0.25 | v0.0.26 |
-|---|---:|---:|---:|
-| Files formatted | 5,755 of 5,764 | 6,236 of 6,248 | 6,539 of 6,553 |
-| Left unchanged | 9 | 12 | 14 |
-| Tests run on the formatted code, from 12 packages, all passed | 2,124 | 2,140 | 2,239 |
+| | v0.0.19 | v0.0.25 | v0.0.26 | v0.0.30 |
+|---|---:|---:|---:|---:|
+| Files formatted | 5,755 of 5,764 | 6,236 of 6,248 | 6,539 of 6,553 | 7,007 of 7,022 |
+| Left unchanged | 9 | 12 | 14 | 15 |
+| Tests run on the formatted code, from 12 packages, all passed | 2,124 | 2,140 | 2,239 | 1,135 |
+
+The 12 packages for v0.0.30 are not the same ones as before.
 
 Formatting a second time changed nothing, and the compiler of the same version checked the formatted repository without errors.
 
@@ -118,7 +121,8 @@ It exits with 2 if a file could not be read, written or formatted safely. The ot
 - Lints need a project without errors. If linting a file takes over 30 seconds, it stops until the window reloads.
 - Test results arrive when the whole run ends, not one by one. Program debugging uses CodeLLDB (`--dev --symbols`); there is no test debugging or coverage yet.
 - **Run Tests That Reach This Function** does not work on a method inside an `impl` block, because the compiler cannot name it.
-- Tested on macOS only. Blood has an experimental Windows x86-64 build since 0.0.21, which Bloodier has not been tried with. There is no Intel Mac build, so the compiler features don't work there.
+- One language server works for the whole window. If you use a pinned version in one project, errors and hover in the window's other projects come from that version too.
+- Tested on macOS only, except for Blood 0.0.30, which was tested on Linux, with code-server instead of VS Code. Blood has an experimental Windows x86-64 build since 0.0.21, which Bloodier has not been tried with. There is no Intel Mac build, so the compiler features don't work there.
 
 Found code that formats badly? [Open an issue](https://github.com/onurceri/bloodier/issues) with the code before and after.
 

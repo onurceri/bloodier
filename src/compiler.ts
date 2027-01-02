@@ -53,6 +53,14 @@ export function outermostRoot(root: string, stop: string): string {
   return root
 }
 
+/** Where a project's Blood version is pinned: the workspace around it, up to `stop`, else the project itself. */
+export function pinRoot(root: string, stop: string): string {
+  for (let dir = root; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, 'workspace.blood'))) return dir
+    if (dir === stop || dir === dirname(dir)) return root
+  }
+}
+
 /** A file the compiler named: its paths are relative to the package or to a workspace around it, up to `stop`. */
 export function locate(path: string, root: string, stop: string): string | undefined {
   for (let dir = root; ; dir = dirname(dir)) {
@@ -61,10 +69,10 @@ export function locate(path: string, root: string, stop: string): string | undef
   }
 }
 
-/** Runs the compiler and collects what it prints. Aborting stops the process; the promise then still resolves. */
-export function capture(command: string, args: string[], cwd: string, signal?: AbortSignal) {
+/** Runs the compiler and collects what it prints. Aborting stops the process; the promise then still resolves. `env` adds to the environment. */
+export function capture(command: string, args: string[], cwd: string, signal?: AbortSignal, env?: Record<string, string>) {
   return new Promise<{ out: string; err: string }>((done, fail) => {
-    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     const out: Buffer[] = [], err: Buffer[] = []
     const stop = () => { child.kill() }
     child.stdout.on('data', d => out.push(d))
