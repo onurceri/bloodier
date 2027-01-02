@@ -40,7 +40,7 @@ It is also on the [VS Code Marketplace](https://marketplace.visualstudio.com/ite
 ## Use
 
 - **Format a file:** run **Format Document** (`Shift+Option+F` on macOS, `Shift+Alt+F` on Windows).
-- **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files. It needs a Blood project, not a single script. On the last line of `main`, press Continue (`F5`) rather than Step Over, because stepping past it shows machine code that has no source. With Blood 0.0.25 and 0.0.26, `str` values show their text, or `<not available>` once Blood has freed them; 0.0.19 gives the debugger no variables.
+- **Run or debug:** click **Run** or **Debug** above `main`, or open the Command Palette and type `Blood:`. Debugging uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) with `blood build --dev --symbols` and lets you set breakpoints in `.blood` files. It needs a Blood project, not a single script. On the last line of `main`, press Continue (`F5`) rather than Step Over, because stepping past it shows machine code that has no source. With Blood 0.0.25, 0.0.26 and 0.0.30, `str` values show their text, or `<not available>` once Blood has freed them; 0.0.19 gives the debugger no variables.
 - **Run with arguments:** click **Run with Arguments…** above `main` and type them as in a terminal, such as `check --json`. The last ones are remembered.
 - **Install or update Blood:** run **Blood: Install / Update Compiler** to download the latest release, verify its SHA-256 checksum, and install it to `~/.blood`. If `bloodier.compilerPath` or a `blood` on your PATH still wins over the new one, the message says which.
 - **Work on a project that pins an older Blood:** a manifest can name its version, such as `toolchain: "0.0.26"`, and a newer compiler may refuse to switch to it. Bloodier then offers **Use Blood 0.0.26 Here** if that version is installed. Your choice holds for this project until its pin changes. To see the offer again, run **Blood: Restart Language Server**.
@@ -122,7 +122,7 @@ It exits with 2 if a file could not be read, written or formatted safely. The ot
 - Test results arrive when the whole run ends, not one by one. Program debugging uses CodeLLDB (`--dev --symbols`); there is no test debugging or coverage yet.
 - **Run Tests That Reach This Function** does not work on a method inside an `impl` block, because the compiler cannot name it.
 - One language server works for the whole window. If you use a pinned version in one project, errors and hover in the window's other projects come from that version too.
-- Tested on macOS only, except for Blood 0.0.30, which was tested on Linux, with code-server instead of VS Code. Blood has an experimental Windows x86-64 build since 0.0.21, which Bloodier has not been tried with. There is no Intel Mac build, so the compiler features don't work there.
+- Tested on macOS, and Blood 0.0.30 also on Linux with code-server. Blood has an experimental Windows x86-64 build since 0.0.21, which Bloodier has not been tried with. There is no Intel Mac build, so the compiler features don't work there.
 
 Found code that formats badly? [Open an issue](https://github.com/onurceri/bloodier/issues) with the code before and after.
 
